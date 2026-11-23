@@ -223,23 +223,31 @@ export async function scanOrphans(summary: CleanupSummary): Promise<void> {
   });
 
   const known = new Set<string>();
-  const protectedPrefixes = staged.map((version) =>
-    versionPrefix(version.photoId, version.version),
+  const protectedPrefixes = new Set(
+    staged.map((version) => versionPrefix(version.photoId, version.version)),
   );
   for (const photo of photos) {
     if (photo.masterKey) known.add(photo.masterKey);
     known.add(`photos/${photo.id}/master.webp`);
     if (photo.status === "DELETED" || photo.status === "PURGED") {
       // The whole prefix is handled by deleted-photo cleanup.
-      protectedPrefixes.push(photoPrefix(photo.id));
+      protectedPrefixes.add(photoPrefix(photo.id));
     }
   }
   for (const variant of variants) known.add(variant.storageKey);
 
+  const isProtected = (key: string): boolean => {
+    const segments = key.split("/");
+    if (segments[0] !== "photos" || !segments[1]) return false;
+    if (protectedPrefixes.has(`photos/${segments[1]}/`)) return true;
+    if (!segments[2]) return false;
+    return protectedPrefixes.has(`photos/${segments[1]}/${segments[2]}/`);
+  };
+
   const cutoff = new Date(Date.now() - retention.orphanObjectMs);
   const orphans = objects.filter((object) => {
     if (known.has(object.key)) return false;
-    if (protectedPrefixes.some((prefix) => object.key.startsWith(prefix))) return false;
+    if (isProtected(object.key)) return false;
     if (!object.lastModified) return false;
     return object.lastModified < cutoff;
   });

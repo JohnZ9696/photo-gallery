@@ -11,6 +11,7 @@ Photo gallery full-stack: React + Node.js + PostgreSQL + **SeaweedFS S3 gateway*
 - Chuẩn hóa master: auto-orient, sRGB, WebP, strip EXIF.
 - Tạo tối đa 3 variant WebP (320/960/1600, không upscale).
 - Gallery dùng `srcset`, `sizes`, `width`, `height`, `loading`, `alt`.
+- Explore và My photos dùng infinite pan canvas thay cho lưới cố định.
 - Chỉnh sửa: crop, xoay 0/90/180/270, lật ngang, khôi phục.
 - Browser preview bằng canvas trước khi gửi tham số; server validate lại.
 - Mỗi lần edit/restore tạo version mới dưới `photos/{photoId}/v{n}/`; publish an toàn.
@@ -186,7 +187,7 @@ Checklist thủ công:
 2. Upload file text đổi đuôi `.jpg` hoặc file ảnh cắt cụt cuối → chỉ file thật được lưu.
 3. Upload file >10 MiB hoặc >40M pixel → không có Photo/file; tổng request >55 MiB → server trả `413`.
 4. Mở gallery, kiểm tra `<img>` có `srcset`, `sizes`, `width`, `height`, `loading`, `alt`.
-5. DevTools Network: mobile tải 320w, desktop tải 960/1600; `src` mặc định không phải large.
+5. DevTools Network: mở `/explore` hoặc `/my-photos`, kiểm tra mobile dùng `100vw`, desktop dùng kích thước tile trong `sizes`; `src` mặc định không phải large.
 6. `curl -I -b cookie.txt http://localhost:3000/media/p02/v/1/medium`:
    - `Content-Type: image/webp`
    - `Cache-Control: private, max-age=31536000, immutable`

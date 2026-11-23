@@ -13,7 +13,7 @@ Người dùng đã đăng nhập có thể xem ảnh của **tất cả ngườ
 - Upload 1–5 ảnh trong một request; trả kết quả riêng cho từng file.
 - Kiểm tra ảnh thật bằng magic bytes + decode, không tin phần mở rộng/MIME do client gửi.
 - Chuẩn hóa ảnh gốc (auto-orient, sRGB, strip metadata) và sinh tối đa 3 variant WebP.
-- Gallery responsive dùng `srcset`, `sizes`, `width`, `height`, `loading`, `alt`.
+- Gallery infinite-canvas responsive dùng `srcset`, `sizes`, `width`, `height`, `loading`, `alt`.
 - Media server trả đúng `Content-Type`, `Cache-Control`; URL ổn định qua restart.
 - Chỉnh sửa ảnh có preview phía browser, server validate tham số, tạo version mới dưới `photos/{photoId}/v{n}/`.
 - Khôi phục (restore) sinh lại variant từ bản gốc chuẩn hóa.
@@ -132,8 +132,8 @@ photo-gallery/
 │       ├── components/
 │       │   ├── Header.tsx           # user menu, đăng xuất
 │       │   ├── UploadPanel.tsx
-│       │   ├── Gallery.tsx
-│       │   ├── PhotoCard.tsx
+│       │   ├── InfiniteCanvas.tsx
+│       │   ├── CanvasPhotoItem.tsx
 │       │   ├── PhotoViewer.tsx
 │       │   └── EditDialog.tsx
 │       └── styles.css
@@ -678,9 +678,9 @@ Mapping tọa độ: crop trên UI dùng phần trăm trên ảnh master preview
 
 ```tsx
 <img
-  src={medium.url}
+  src={preferred.url}
   srcSet={variants.map(v => `${v.url} ${v.width}w`).join(", ")}
-  sizes="(max-width: 640px) 100vw, (max-width: 1100px) 50vw, 33vw"
+  sizes="(max-width: 767px) 100vw, {tileWidth}px"
   width={medium.width}
   height={medium.height}
   loading={index < 4 ? "eager" : "lazy"}
@@ -692,11 +692,11 @@ Mapping tọa độ: crop trên UI dùng phần trăm trên ảnh master preview
 - `src` mặc định là `medium` (không bao giờ mặc định file lớn nhất).
 - `srcSet` chỉ chứa variant thực tế của version hiện tại.
 - `width`/`height` là kích thước variant mặc định → chống layout shift.
-- `sizes` khớp với CSS grid tại các breakpoint; có test responsive.
+- `sizes` khớp với tile canvas và chọn `100vw` trên mobile; có test responsive.
 - Nếu ảnh chỉ có 1 variant, vẫn render `srcSet` một phần tử và `sizes` chính xác.
-- Ảnh đầu viewport `eager`/`fetchPriority="high"`; còn lại `lazy`.
+- Tile trong overscan viewport được render `eager`; virtualization giới hạn số ảnh mounted.
 - Alt bắt buộc: lấy từ input khi upload; nếu trống sinh `"Ảnh {originalName}"`.
-- Gallery header có tab "Tất cả ảnh" / "Ảnh của tôi" và hiển thị tên owner trên card; mọi user đăng nhập xem được ảnh của nhau.
+- Gallery header điều hướng `/explore` và `/my-photos`; Explore chứa ảnh chung và My photos chỉ ảnh owner.
 - Nút Edit/Restore/Delete chỉ render khi `canEdit` (owner); user khác chỉ xem.
 
 ### 9.2 Media response
@@ -911,9 +911,9 @@ Lưu ý vận hành:
 
 - [x] `GET /api/photos` DTO + cursor + `scope=all|mine`, kèm owner và `canEdit`.
 - [x] Media proxy `/media/:id/v/:version/:kind` yêu cầu auth, Content-Type, Cache-Control private, ETag.
-- [x] React Gallery + PhotoCard với `srcset`, `sizes`, width/height, loading, alt; hiển thị owner.
-- [x] Upload UI hiển thị kết quả/lỗi từng file; tab Tất cả/Ảnh của tôi.
-- [ ] Test Playwright network: viewport nhỏ chọn thumb, desktop chọn medium/large; không mặc định large.
+- [x] React InfiniteCanvas + CanvasPhotoItem với `srcset`, `sizes`, width/height, loading, alt; hiển thị owner.
+- [x] Upload UI hiển thị kết quả/lỗi từng file; route `/explore` và `/my-photos`.
+- [ ] Test Playwright network: viewport nhỏ chọn thumb, desktop chọn variant theo kích thước tile; không mặc định large.
 - [x] Test user B xem được ảnh user A nhưng không thấy nút sửa/xóa.
 
 **Done:** DOM/network/headers đạt mục 13; gallery chung hoạt động đúng quyền xem.
@@ -1012,7 +1012,7 @@ Lưu ý vận hành:
 ### E2E (Playwright)
 
 - Register user A, upload 5 ảnh, quan sát per-file result; logout.
-- Register/login user B, thấy ảnh của A trong tab "Tất cả ảnh", không thấy nút Edit/Delete.
+- Register/login user B, thấy ảnh của A tại `/explore`, không thấy nút Edit/Delete trong viewer.
 - Kiểm tra DOM attributes và `currentSrc` ở 2 viewport.
 - Login lại A, mở editor, crop/xoay/lật → preview thay đổi → submit → srcset trỏ v2.
 - Restore → v3; ảnh khớp bản gốc.
@@ -1054,7 +1054,7 @@ Lưu ý vận hành:
 - [x] PostgreSQL local lưu user, session, photo, version, variant; giữ nguyên qua restart.
 - [x] Upload 1–5 ảnh/request, kết quả riêng từng file, đúng validation thật.
 - [x] JPEG/PNG tạo Photo + tối đa 3 variant; DB chỉ lưu storage key.
-- [x] Gallery dùng `srcset/sizes/width/height/loading/alt`, tải variant phù hợp.
+- [x] Gallery infinite-canvas dùng `srcset/sizes/width/height/loading/alt`, tải variant phù hợp.
 - [x] Media trả đúng Content-Type + Cache-Control; hoạt động sau restart.
 - [x] Edit/restore luôn từ master; version mới dưới `photos/{id}/v{n}/`; publish an toàn.
 - [x] Chỉ nhận crop hợp lệ, rotate 0/90/180/270, flipH boolean.

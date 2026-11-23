@@ -25,6 +25,8 @@ describe("envSchema production security guards", () => {
       SESSION_SECRET: DEFAULT_SESSION_SECRET,
       S3_SECRET_KEY: DEFAULT_S3_SECRET_KEY,
       DATABASE_URL: DEFAULT_DATABASE_URL,
+      PUBLIC_BASE_URL: "http://localhost:3000",
+      S3_ENDPOINT: "http://localhost:8333",
     });
     expect(prodWithDefaults.success).toBe(false);
     if (!prodWithDefaults.success) {
@@ -42,6 +44,7 @@ describe("envSchema production security guards", () => {
       S3_SECRET_KEY: "prod-seaweedfs-s3-secret-key-xyz",
       DATABASE_URL: "postgresql://gallery_user:StrongPass123@db.prod.internal:5432/gallery_prod",
       S3_ENDPOINT: "http://storage.internal:8333",
+      PUBLIC_BASE_URL: "https://gallery.example.com",
     });
     expect(prodValid.success).toBe(true);
   });

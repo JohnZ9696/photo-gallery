@@ -16,16 +16,20 @@ export const DEFAULT_SESSION_SECRET = "local-dev-session-secret-change-me-32char
 export const DEFAULT_S3_SECRET_KEY = "gallery-local-secret";
 export const DEFAULT_DATABASE_URL =
   "postgresql://gallery:gallery@localhost:5432/photo_gallery?schema=public";
+export const DEFAULT_PUBLIC_BASE_URL = "http://localhost:3000";
+export const DEFAULT_S3_ENDPOINT = "http://localhost:8333";
+export const DEFAULT_APP_ORIGINS =
+  "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000";
 
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().positive().default(3000),
-    PUBLIC_BASE_URL: z.string().url().default("http://localhost:3000"),
+    PUBLIC_BASE_URL: z.string().url().default(DEFAULT_PUBLIC_BASE_URL),
     APP_ORIGINS: z
       .string()
       .default(
-        "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000",
+        DEFAULT_APP_ORIGINS,
       )
       .transform((value) =>
         value
@@ -39,7 +43,7 @@ export const envSchema = z
     COOKIE_SECURE: booleanString.default(false),
     AUTH_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(10),
 
-    S3_ENDPOINT: z.string().url().default("http://localhost:8333"),
+    S3_ENDPOINT: z.string().url().default(DEFAULT_S3_ENDPOINT),
     S3_REGION: z.string().default("us-east-1"),
     S3_BUCKET: z.string().min(1).default("photo-gallery"),
     S3_ACCESS_KEY: z.string().min(1).default("gallery"),
@@ -96,6 +100,20 @@ export const envSchema = z
           code: z.ZodIssueCode.custom,
           path: ["DATABASE_URL"],
           message: "DATABASE_URL không được dùng thông tin mặc định local trong môi trường production",
+        });
+      }
+      if (data.PUBLIC_BASE_URL === DEFAULT_PUBLIC_BASE_URL) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["PUBLIC_BASE_URL"],
+          message: "PUBLIC_BASE_URL không được dùng giá trị localhost trong môi trường production",
+        });
+      }
+      if (data.S3_ENDPOINT === DEFAULT_S3_ENDPOINT) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["S3_ENDPOINT"],
+          message: "S3_ENDPOINT không được dùng giá trị localhost trong môi trường production",
         });
       }
     }

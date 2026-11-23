@@ -194,6 +194,11 @@ export async function purgeDeletedPhoto(photoId: string): Promise<void> {
 
   await storage.deletePrefix(photoPrefix(photoId));
 
+  const remaining = await storage.listPrefix(photoPrefix(photoId));
+  if (remaining.length > 0) {
+    throw new Error(`Prefix ${photoPrefix(photoId)} vẫn còn ${remaining.length} object chưa xóa`);
+  }
+
   await prisma.photo.delete({ where: { id: photoId } });
 
   await prisma.cleanupJob.updateMany({

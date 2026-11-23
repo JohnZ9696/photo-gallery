@@ -222,6 +222,11 @@ export function usePanController({
 
       drag.active = false;
       setIsDragging(false);
+      if (suppressClickRef.current) {
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      }
 
       if (viewport.hasPointerCapture(event.pointerId)) {
         try {

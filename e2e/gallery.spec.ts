@@ -17,8 +17,8 @@ async function loginOrRegisterTestUser(page: Page) {
   await page.goto("/login");
 
   await page.getByLabel("Email").fill(TEST_USER.email);
-  await page.getByLabel("Mật khẩu").fill(TEST_USER.password);
-  await page.getByRole("button", { name: "Đăng nhập" }).click();
+  await page.getByLabel("Password").fill(TEST_USER.password);
+  await page.getByRole("button", { name: "Log in" }).click();
 
   const loggedIn = await page
     .waitForURL(/\/explore/, { timeout: 4000 })
@@ -28,11 +28,11 @@ async function loginOrRegisterTestUser(page: Page) {
   if (loggedIn) return;
 
   await page.goto("/register");
-  await page.getByLabel("Tên hiển thị").fill(TEST_USER.username);
+  await page.getByLabel("Display name").fill(TEST_USER.username);
   await page.getByLabel("Email").fill(TEST_USER.email);
-  await page.getByLabel("Mật khẩu", { exact: true }).fill(TEST_USER.password);
-  await page.getByLabel("Nhập lại mật khẩu").fill(TEST_USER.password);
-  await page.getByRole("button", { name: "Tạo tài khoản" }).click();
+  await page.getByLabel("Password", { exact: true }).fill(TEST_USER.password);
+  await page.getByLabel("Confirm password").fill(TEST_USER.password);
+  await page.getByRole("button", { name: "Create account" }).click();
 
   await expect(page).toHaveURL(/\/explore/);
 }
@@ -116,6 +116,14 @@ test.describe("Lumina Infinite Pan Photo Gallery", () => {
     await expect(landscapeTile).toBeVisible();
     await expect(portraitTile).toBeVisible();
 
+    const landscapeImage = landscapeTile.locator("img");
+    await expect(landscapeImage).toHaveAttribute("srcset", /320w|960w|1600w/);
+    await expect(landscapeImage).toHaveAttribute("sizes", /100vw|px/);
+    await expect(landscapeImage).toHaveAttribute("width", /\d+/);
+    await expect(landscapeImage).toHaveAttribute("height", /\d+/);
+    await expect(landscapeImage).toHaveAttribute("loading", "eager");
+    await expect(landscapeImage).toHaveAttribute("alt", /.+/);
+
     // Verify no duplicate photo IDs are rendered on the canvas
     const allIds = await page
       .locator(".canvas-photo-tile")
@@ -164,6 +172,14 @@ test.describe("Lumina Infinite Pan Photo Gallery", () => {
     const updatedBox = await updatedTile.boundingBox();
     expect(updatedBox).not.toBeNull();
     expect(updatedBox!.height).toBeGreaterThan(updatedBox!.width);
+
+    // Owner can delete the photo.
+    await updatedTile.click();
+    const viewerAfterEdit = page.getByRole("dialog", { name: landscapeTitle });
+    await expect(viewerAfterEdit.getByRole("button", { name: "Delete photo" })).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await viewerAfterEdit.getByRole("button", { name: "Delete photo" }).click();
+    await expect(updatedTile).toBeHidden({ timeout: 15000 });
   });
 
   test("logs out and redirects to /login", async ({ page }) => {

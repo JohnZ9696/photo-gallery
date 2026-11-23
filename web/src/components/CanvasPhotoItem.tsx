@@ -44,7 +44,7 @@ export const CanvasPhotoItem = memo(function CanvasPhotoItem({ tile, onOpen }: P
       <img
         src={preferred.url}
         srcSet={srcSet}
-        sizes={`${width}px`}
+        sizes={`(max-width: 767px) 100vw, ${width}px`}
         width={preferred.width}
         height={preferred.height}
         loading="eager"

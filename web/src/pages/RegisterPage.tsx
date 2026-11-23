@@ -19,11 +19,11 @@ export function RegisterPage() {
     event.preventDefault();
     setError("");
     if (password !== confirm) {
-      setError("Mật khẩu xác nhận không khớp");
+      setError("Passwords do not match");
       return;
     }
     if (password.length < 8) {
-      setError("Mật khẩu cần ít nhất 8 ký tự");
+      setError("Password must be at least 8 characters");
       return;
     }
 
@@ -35,7 +35,7 @@ export function RegisterPage() {
       setError(
         caught instanceof ApiClientError
           ? caught.message
-          : "Không tạo được tài khoản, vui lòng thử lại",
+          : "Could not create account. Please try again.",
       );
     } finally {
       setSubmitting(false);
@@ -50,10 +50,10 @@ export function RegisterPage() {
             <span className="wordmark-mark">L</span>
             <span>Lumina</span>
           </div>
-          <h1>Một tài khoản. Một thư viện chung.</h1>
+          <h1>One account. A shared library.</h1>
           <p>
-            Ảnh của bạn được chuẩn hóa, tạo các kích thước phù hợp và lưu trữ
-            trên SeaweedFS. Mọi người có thể xem, bạn giữ quyền chỉnh sửa.
+            Your photos are normalized, resized, and stored on SeaweedFS.
+            Everyone can view them, and you keep editing rights.
           </p>
           <div className="auth-art auth-art-register" aria-hidden="true">
             <div className="art-tile art-tile-1" />
@@ -66,20 +66,20 @@ export function RegisterPage() {
 
       <section className="auth-panel">
         <div className="auth-card">
-          <p className="eyebrow">Bắt đầu</p>
-          <h2>Tạo tài khoản</h2>
-          <p className="muted">Chỉ mất một phút để có album riêng.</p>
+          <p className="eyebrow">Get started</p>
+          <h2>Create account</h2>
+          <p className="muted">Set up your shared album in a minute.</p>
 
           <form onSubmit={onSubmit} className="stack">
             <label>
-              Tên hiển thị
+              Display name
               <input
                 required
                 minLength={2}
                 maxLength={50}
                 value={displayName}
                 onChange={(event) => setDisplayName(event.target.value)}
-                placeholder="Nguyễn An"
+                placeholder="Alex Morgan"
               />
             </label>
             <label>
@@ -94,7 +94,7 @@ export function RegisterPage() {
               />
             </label>
             <label>
-              Mật khẩu
+              Password
               <input
                 type="password"
                 autoComplete="new-password"
@@ -102,11 +102,11 @@ export function RegisterPage() {
                 minLength={8}
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                placeholder="Ít nhất 8 ký tự"
+                placeholder="At least 8 characters"
               />
             </label>
             <label>
-              Nhập lại mật khẩu
+              Confirm password
               <input
                 type="password"
                 autoComplete="new-password"
@@ -120,12 +120,12 @@ export function RegisterPage() {
             {error ? <p className="form-error">{error}</p> : null}
 
             <button className="btn btn-primary btn-wide" disabled={submitting}>
-              {submitting ? "Đang tạo…" : "Tạo tài khoản"}
+              {submitting ? "Creating…" : "Create account"}
             </button>
           </form>
 
           <p className="auth-switch">
-            Đã có tài khoản? <Link to="/login">Đăng nhập</Link>
+            Already have an account? <Link to="/login">Log in</Link>
           </p>
         </div>
       </section>

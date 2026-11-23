@@ -17,7 +17,7 @@ export function PhotoViewer({ photo, onClose, onEdit, onRestore, onDelete }: Pro
 
   const variants = [...photo.variants].sort((a, b) => a.width - b.width);
   const fallback =
-    variants.find((variant) => variant.kind === "large") ??
+    variants.find((variant) => variant.kind === "medium") ??
     variants[variants.length - 1] ??
     variants[0];
   const srcSet = variants.map((variant) => `${variant.url} ${variant.width}w`).join(", ");

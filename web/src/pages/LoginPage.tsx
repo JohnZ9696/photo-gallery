@@ -26,7 +26,7 @@ export function LoginPage() {
       setError(
         caught instanceof ApiClientError
           ? caught.message
-          : "Không đăng nhập được, vui lòng thử lại",
+          : "Could not log in. Please try again.",
       );
     } finally {
       setSubmitting(false);
@@ -41,10 +41,10 @@ export function LoginPage() {
             <span className="wordmark-mark">L</span>
             <span>Lumina</span>
           </div>
-          <h1>Những khoảnh khắc, được nhìn lại.</h1>
+          <h1>Moments worth revisiting.</h1>
           <p>
-            Một album chung cho mọi người. Tải ảnh, tạo phiên bản responsive và
-            chỉnh sửa ngay trong trình duyệt.
+            A shared album for everyone. Upload, create responsive variants,
+            and edit right in the browser.
           </p>
           <div className="auth-art" aria-hidden="true">
             <div className="art-tile art-tile-1" />
@@ -57,9 +57,9 @@ export function LoginPage() {
 
       <section className="auth-panel">
         <div className="auth-card">
-          <p className="eyebrow">Chào mừng trở lại</p>
-          <h2>Đăng nhập</h2>
-          <p className="muted">Xem ảnh của bạn và ảnh từ những người khác.</p>
+          <p className="eyebrow">Welcome back</p>
+          <h2>Log in</h2>
+          <p className="muted">View your photos and photos shared by others.</p>
 
           <form onSubmit={onSubmit} className="stack">
             <label>
@@ -70,11 +70,11 @@ export function LoginPage() {
                 required
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="ban@example.com"
+                placeholder="you@example.com"
               />
             </label>
             <label>
-              Mật khẩu
+              Password
               <input
                 type="password"
                 autoComplete="current-password"
@@ -88,12 +88,12 @@ export function LoginPage() {
             {error ? <p className="form-error">{error}</p> : null}
 
             <button className="btn btn-primary btn-wide" disabled={submitting}>
-              {submitting ? "Đang đăng nhập…" : "Đăng nhập"}
+              {submitting ? "Logging in…" : "Log in"}
             </button>
           </form>
 
           <p className="auth-switch">
-            Chưa có tài khoản? <Link to="/register">Tạo tài khoản</Link>
+            Need an account? <Link to="/register">Create account</Link>
           </p>
         </div>
       </section>

@@ -57,9 +57,18 @@ export async function parseMultipartUpload(req: Request): Promise<ParsedUpload> 
           item.out.destroy();
         } catch {}
       }
-      setImmediate(() => {
-        void Promise.all(files.map((file) => fs.unlink(file.tempPath).catch(() => undefined)));
-      });
+      for (const file of files) {
+        const out = activeStreams.find((item) => String(item.out.path) === file.tempPath)?.out;
+        if (out?.closed) {
+          void fs.unlink(file.tempPath).catch(() => undefined);
+        } else if (out) {
+          out.once("close", () => {
+            void fs.unlink(file.tempPath).catch(() => undefined);
+          });
+        } else {
+          void fs.unlink(file.tempPath).catch(() => undefined);
+        }
+      }
       reject(error);
     };
 
