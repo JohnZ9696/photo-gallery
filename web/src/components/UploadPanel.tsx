@@ -38,7 +38,7 @@ export function UploadPanel({ onUploaded }: Props) {
       next.push({ file, title: "", alt: "" });
     }
     if (pending.length + incoming.length > MAX_FILES) {
-      setError("Mỗi lần chỉ upload tối đa 5 ảnh");
+      setError("You can upload up to 5 photos at a time.");
     }
     setPending(next);
   };
@@ -84,7 +84,7 @@ export function UploadPanel({ onUploaded }: Props) {
       setError(
         caught instanceof ApiClientError
           ? caught.message
-          : "Upload thất bại, vui lòng thử lại",
+          : "Upload failed. Please try again.",
       );
     } finally {
       setUploading(false);
@@ -95,10 +95,10 @@ export function UploadPanel({ onUploaded }: Props) {
     <section className="upload-panel">
       <div className="upload-heading">
         <div>
-          <p className="eyebrow">Thêm vào album</p>
-          <h2>Tải ảnh lên</h2>
+          <p className="eyebrow">Add to your canvas</p>
+          <h2>Upload photos</h2>
         </div>
-        <span className="hint">JPEG · PNG · WebP · tối đa 5 ảnh</span>
+        <span className="hint">JPEG · PNG · WebP · max 5 files</span>
       </div>
 
       <div
@@ -116,9 +116,9 @@ export function UploadPanel({ onUploaded }: Props) {
           if (event.key === "Enter" || event.key === " ") inputRef.current?.click();
         }}
       >
-        <strong>Kéo ảnh vào đây</strong>
-        <span>hoặc bấm để chọn từ máy</span>
-        <small>Ảnh được kiểm tra nội dung thật, chuẩn hóa và tạo tối đa 3 kích thước.</small>
+        <strong>Drop photos here</strong>
+        <span>or click to browse from your device</span>
+        <small>Images are validated, normalized, and encoded into responsive variants.</small>
         <input
           ref={inputRef}
           type="file"
@@ -140,19 +140,19 @@ export function UploadPanel({ onUploaded }: Props) {
               <input
                 value={item.title}
                 onChange={(event) => updateField(index, { title: event.target.value })}
-                placeholder="Tiêu đề (title)"
+                placeholder="Title"
                 maxLength={200}
               />
               <input
                 value={item.alt}
                 onChange={(event) => updateField(index, { alt: event.target.value })}
-                placeholder="Alt text (mô tả ảnh)"
+                placeholder="Alt text (description)"
                 maxLength={300}
               />
               <button
                 className="icon-btn"
                 onClick={() => removeFile(index)}
-                aria-label={`Bỏ ${item.file.name}`}
+                aria-label={`Remove ${item.file.name}`}
                 type="button"
               >
                 ×
@@ -167,13 +167,13 @@ export function UploadPanel({ onUploaded }: Props) {
       {result ? (
         <div className="upload-results">
           <p className="result-summary">
-            {result.summary.succeeded} thành công · {result.summary.failed} lỗi
+            {result.summary.succeeded} succeeded · {result.summary.failed} failed
           </p>
           {result.results.map((item) => (
             <div className={`result-row ${item.ok ? "ok" : "fail"}`} key={item.index}>
               <span>{item.ok ? "✓" : "×"}</span>
               <span className="result-name">{item.filename}</span>
-              <span>{item.ok ? "Đã lưu và tạo variant" : item.error?.message}</span>
+              <span>{item.ok ? "Saved and processed" : item.error?.message}</span>
             </div>
           ))}
         </div>
@@ -185,7 +185,9 @@ export function UploadPanel({ onUploaded }: Props) {
           onClick={submit}
           disabled={uploading || pending.length === 0}
         >
-          {uploading ? "Đang xử lý ảnh…" : `Tải ${pending.length || ""} ảnh lên`}
+          {uploading
+            ? "Processing photos…"
+            : `Upload ${pending.length || ""} ${pending.length === 1 ? "photo" : "photos"}`}
         </button>
       </div>
     </section>
