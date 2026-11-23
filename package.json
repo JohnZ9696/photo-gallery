@@ -18,7 +18,8 @@
     "db:migrate": "npm run prisma:migrate -w server --",
     "db:deploy": "npm run prisma:deploy -w server",
     "db:studio": "npm run prisma:studio -w server",
-    "cleanup": "npm run cleanup -w server --"
+    "cleanup": "npm run cleanup -w server --",
+    "images:pull": "node scripts/pull-test-images.js"
   },
   "devDependencies": {
     "concurrently": "^9.2.1",

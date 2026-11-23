@@ -4,7 +4,7 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { env } from "../config/env.js";
 import { prisma } from "../db/prisma.js";
-import { badRequest, conflict, unauthorized } from "../lib/errors.js";
+import { ApiError, badRequest, conflict } from "../lib/errors.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import {
   clearSessionCookie,
@@ -96,7 +96,7 @@ authRouter.post("/login", authLimiter, async (req, res) => {
   const user = await prisma.user.findUnique({ where: { email } });
   const valid = user ? await verifyPassword(user.passwordHash, password) : false;
   if (!user || !valid) {
-    throw unauthorized("Email hoặc mật khẩu không đúng");
+    throw new ApiError(401, "AUTH_INVALID", "Email hoặc mật khẩu không đúng");
   }
 
   const token = await createSession(user.id);

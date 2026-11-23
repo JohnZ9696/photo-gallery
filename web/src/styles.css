@@ -577,7 +577,7 @@ input:focus {
 
 .pending-row {
   display: grid;
-  grid-template-columns: minmax(8rem, 1fr) minmax(10rem, 1.4fr) auto;
+  grid-template-columns: minmax(8rem, 0.9fr) minmax(8rem, 1fr) minmax(10rem, 1.2fr) auto;
   gap: 0.75rem;
   align-items: center;
   padding: 0.6rem 0.7rem;
@@ -1225,7 +1225,6 @@ input:focus {
 
   .pending-row input {
     grid-column: 1 / -1;
-    grid-row: 2;
   }
 
   .site-footer {

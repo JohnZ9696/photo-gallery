@@ -110,15 +110,34 @@ export class S3Storage implements StorageAdapter {
     const unique = [...new Set(keys)].filter(Boolean);
     for (let index = 0; index < unique.length; index += 1000) {
       const chunk = unique.slice(index, index + 1000);
+      let useFallback = false;
       try {
-        await this.client.send(
+        const response = await this.client.send(
           new DeleteObjectsCommand({
             Bucket: this.bucket,
-            Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
+            Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: false },
           }),
         );
-      } catch {
-        // SeaweedFS versions differ in DeleteObjects support. Fall back to per-key deletes.
+        if (response.Errors && response.Errors.length > 0) {
+          const sample = response.Errors.slice(0, 5)
+            .map((e) => `${e.Key} (${e.Code ?? e.Message ?? "error"})`)
+            .join(", ");
+          throw new Error(`Xóa object S3 thất bại (${response.Errors.length} lỗi): ${sample}`);
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("Xóa object S3 thất bại")) {
+          throw error;
+        }
+        const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+        const code = (error as { name?: string; Code?: string }).name ?? (error as { Code?: string }).Code;
+        if (status === 501 || status === 405 || code === "NotImplemented" || code === "UnsupportedOperation") {
+          useFallback = true;
+        } else {
+          throw error;
+        }
+      }
+
+      if (useFallback) {
         for (const key of chunk) {
           await this.client.send(
             new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
@@ -156,6 +175,10 @@ export class S3Storage implements StorageAdapter {
     const objects = await this.listPrefix(prefix);
     if (objects.length === 0) return 0;
     await this.deleteMany(objects.map((object) => object.key));
+    const remaining = await this.listPrefix(prefix);
+    if (remaining.length > 0) {
+      throw new Error(`Prefix ${prefix} vẫn còn ${remaining.length} object chưa xóa`);
+    }
     return objects.length;
   }
 

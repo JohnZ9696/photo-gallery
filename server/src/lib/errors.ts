@@ -35,3 +35,10 @@ export function conflict(code: string, message: string, details?: unknown): ApiE
 export function unprocessable(code: string, message: string, details?: unknown): ApiError {
   return new ApiError(422, code, message, details);
 }
+
+export function payloadTooLarge(
+  code = "PAYLOAD_TOO_LARGE",
+  message = "Dung lượng request vượt quá giới hạn cho phép",
+): ApiError {
+  return new ApiError(413, code, message);
+}

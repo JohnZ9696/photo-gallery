@@ -1,4 +1,5 @@
 import type { PhotoVariant } from "@prisma/client";
+import { env } from "../config/env.js";
 import { prisma } from "../db/prisma.js";
 import { notFound } from "../lib/errors.js";
 
@@ -28,7 +29,7 @@ export async function getPublishedVariant(
 
   return {
     variant,
-    cacheControl: "private, max-age=31536000, immutable",
+    cacheControl: env.S3_CACHE_CONTROL,
   };
 }
 

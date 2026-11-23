@@ -18,8 +18,7 @@ services:
       retries: 20
 
   seaweedfs:
-    # Local development image. Pin a specific tag/digest for production.
-    image: chrislusf/seaweedfs:latest
+    image: chrislusf/seaweedfs:4.55
     container_name: photo-gallery-seaweedfs
     restart: unless-stopped
     command: >
@@ -31,7 +30,7 @@ services:
       - "8888:8888"
     volumes:
       - seaweed_data:/data
-      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro,Z
 
 volumes:
   pg_data:

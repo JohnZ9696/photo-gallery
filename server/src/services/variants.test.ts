@@ -7,12 +7,12 @@ describe("planVariantWidths", () => {
   });
 
   it("adds the native width when there is room", () => {
-    expect(planVariantWidths(800)).toEqual([480, 800]);
+    expect(planVariantWidths(800)).toEqual([320, 800]);
   });
 
   it("returns at most three configured widths", () => {
-    expect(planVariantWidths(2000)).toEqual([480, 1024, 1600]);
-    expect(planVariantWidths(5000)).toEqual([480, 1024, 1600]);
+    expect(planVariantWidths(2000)).toEqual([320, 960, 1600]);
+    expect(planVariantWidths(5000)).toEqual([320, 960, 1600]);
   });
 
   it("handles invalid width safely", () => {

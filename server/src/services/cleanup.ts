@@ -3,7 +3,7 @@ import { retention } from "../config/retention.js";
 import { readJournal, writeJournal, type JournalEntry } from "../lib/journal.js";
 import { storage } from "../storage/index.js";
 import { purgeDeletedPhoto } from "./photos.js";
-import { versionPrefix } from "./variants.js";
+import { photoPrefix, versionPrefix } from "./variants.js";
 import { cleanupExpiredSessions } from "../auth/session.js";
 
 export type CleanupSummary = {
@@ -16,6 +16,27 @@ export type CleanupSummary = {
   jobs: number;
   errors: string[];
 };
+
+export type LastCleanupState = {
+  finishedAt: string;
+  summary: CleanupSummary;
+};
+
+let lastCleanupState: LastCleanupState | null = null;
+let journalLock: Promise<void> = Promise.resolve();
+
+export function getLastCleanupState(): LastCleanupState | null {
+  return lastCleanupState;
+}
+
+function withJournalLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = journalLock.then(fn, fn);
+  journalLock = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 function emptySummary(): CleanupSummary {
   return {
@@ -152,21 +173,34 @@ export async function cleanupJobs(summary: CleanupSummary): Promise<void> {
 }
 
 export async function cleanupJournal(summary: CleanupSummary): Promise<void> {
-  const entries = await readJournal();
-  if (entries.length === 0) return;
-  const remaining: JournalEntry[] = [];
+  await withJournalLock(async () => {
+    const entries = await readJournal();
+    if (entries.length === 0) return;
 
-  for (const entry of entries) {
-    try {
-      await storage.deleteMany(entry.keys);
-      summary.journalKeys += entry.keys.length;
-    } catch (error) {
-      remaining.push(entry);
-      summary.errors.push(`journal ${entry.createdAt}: ${(error as Error).message}`);
+    const succeededIndices = new Set<number>();
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      try {
+        await storage.deleteMany(entry.keys);
+        summary.journalKeys += entry.keys.length;
+        succeededIndices.add(index);
+      } catch (error) {
+        summary.errors.push(`journal ${entry.createdAt}: ${(error as Error).message}`);
+      }
     }
-  }
 
-  await writeJournal(remaining);
+    if (succeededIndices.size === 0) return;
+
+    // Re-read to preserve any entries appended while deletes were in flight.
+    const latest = await readJournal();
+    const succeededLines = new Set(
+      entries
+        .filter((_, index) => succeededIndices.has(index))
+        .map((entry) => JSON.stringify(entry)),
+    );
+    const remaining = latest.filter((entry) => !succeededLines.has(JSON.stringify(entry)));
+    await writeJournal(remaining);
+  });
 }
 
 export async function scanOrphans(summary: CleanupSummary): Promise<void> {
@@ -189,25 +223,23 @@ export async function scanOrphans(summary: CleanupSummary): Promise<void> {
   });
 
   const known = new Set<string>();
-  for (const photo of photos) {
-    if (photo.masterKey) known.add(photo.masterKey);
-  }
-  for (const variant of variants) known.add(variant.storageKey);
-  for (const photo of photos) {
-    if (photo.status === "DELETED" || photo.status === "PURGED") {
-      // The whole prefix is handled by deleted-photo cleanup.
-      known.add(`photos/${photo.id}/`);
-    }
-  }
   const protectedPrefixes = staged.map((version) =>
     versionPrefix(version.photoId, version.version),
   );
+  for (const photo of photos) {
+    if (photo.masterKey) known.add(photo.masterKey);
+    known.add(`photos/${photo.id}/master.webp`);
+    if (photo.status === "DELETED" || photo.status === "PURGED") {
+      // The whole prefix is handled by deleted-photo cleanup.
+      protectedPrefixes.push(photoPrefix(photo.id));
+    }
+  }
+  for (const variant of variants) known.add(variant.storageKey);
 
   const cutoff = new Date(Date.now() - retention.orphanObjectMs);
   const orphans = objects.filter((object) => {
     if (known.has(object.key)) return false;
     if (protectedPrefixes.some((prefix) => object.key.startsWith(prefix))) return false;
-    if (photos.some((photo) => object.key === `photos/${photo.id}/master.webp`)) return false;
     if (!object.lastModified) return false;
     return object.lastModified < cutoff;
   });
@@ -254,6 +286,11 @@ export async function runCleanup(options: {
     }
   } catch (error) {
     summary.errors.push((error as Error).message);
+  } finally {
+    lastCleanupState = {
+      finishedAt: new Date().toISOString(),
+      summary,
+    };
   }
 
   return summary;

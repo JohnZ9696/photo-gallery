@@ -86,10 +86,11 @@ export const api = {
     if (options.cursor) params.set("cursor", options.cursor);
     return request(`/api/photos?${params.toString()}`);
   },
-  uploadPhotos(files: File[], alts: string[]): Promise<UploadResponse> {
+  uploadPhotos(files: File[], alts: string[], titles?: string[]): Promise<UploadResponse> {
     const form = new FormData();
     for (const file of files) form.append("files", file);
     form.append("alts", JSON.stringify(alts));
+    if (titles) form.append("titles", JSON.stringify(titles));
     return request("/api/photos", { method: "POST", body: form });
   },
   editPhoto(photoId: string, payload: EditPayload): Promise<{ photo: Photo }> {

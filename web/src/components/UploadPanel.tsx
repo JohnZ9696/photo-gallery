@@ -8,6 +8,7 @@ type Props = {
 
 type PendingFile = {
   file: File;
+  title: string;
   alt: string;
 };
 
@@ -34,7 +35,7 @@ export function UploadPanel({ onUploaded }: Props) {
     const next = [...pending];
     for (const file of incoming) {
       if (next.length >= MAX_FILES) break;
-      next.push({ file, alt: "" });
+      next.push({ file, title: "", alt: "" });
     }
     if (pending.length + incoming.length > MAX_FILES) {
       setError("Mỗi lần chỉ upload tối đa 5 ảnh");
@@ -53,9 +54,9 @@ export function UploadPanel({ onUploaded }: Props) {
     if (event.dataTransfer.files) addFiles(event.dataTransfer.files);
   };
 
-  const updateAlt = (index: number, alt: string) => {
+  const updateField = (index: number, patch: Partial<Pick<PendingFile, "title" | "alt">>) => {
     setPending((current) =>
-      current.map((item, itemIndex) => (itemIndex === index ? { ...item, alt } : item)),
+      current.map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item)),
     );
   };
 
@@ -72,6 +73,7 @@ export function UploadPanel({ onUploaded }: Props) {
       const response = await api.uploadPhotos(
         pending.map((item) => item.file),
         pending.map((item) => item.alt),
+        pending.map((item) => item.title),
       );
       setResult(response);
       if (response.summary.succeeded > 0) {
@@ -136,8 +138,14 @@ export function UploadPanel({ onUploaded }: Props) {
                 <span>{formatBytes(item.file.size)}</span>
               </div>
               <input
+                value={item.title}
+                onChange={(event) => updateField(index, { title: event.target.value })}
+                placeholder="Tiêu đề (title)"
+                maxLength={200}
+              />
+              <input
                 value={item.alt}
-                onChange={(event) => updateAlt(index, event.target.value)}
+                onChange={(event) => updateField(index, { alt: event.target.value })}
                 placeholder="Alt text (mô tả ảnh)"
                 maxLength={300}
               />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import ReactCrop, { type Crop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import { ApiClientError, api } from "../api/client";
@@ -24,6 +24,7 @@ function rounded(value: number): number {
 }
 
 export function EditDialog({ photo, onClose, onSaved }: Props) {
+  const queryClient = useQueryClient();
   const [crop, setCrop] = useState<Crop>(FULL_CROP);
   const [rotate, setRotate] = useState<0 | 90 | 180 | 270>(0);
   const [flipH, setFlipH] = useState(false);
@@ -47,11 +48,21 @@ export function EditDialog({ photo, onClose, onSaved }: Props) {
       onClose();
     },
     onError: (caught) => {
-      setError(
-        caught instanceof ApiClientError
-          ? caught.message
-          : "Không áp dụng được chỉnh sửa, vui lòng thử lại",
-      );
+      if (caught instanceof ApiClientError) {
+        if (caught.status === 409) {
+          void queryClient.invalidateQueries({ queryKey: ["photos"] });
+          setError("Ảnh vừa được chỉnh sửa ở nơi khác. Hãy đóng và mở lại để lấy phiên bản mới nhất.");
+          return;
+        }
+        if (caught.status === 403) {
+          void queryClient.invalidateQueries({ queryKey: ["photos"] });
+          onClose();
+          return;
+        }
+        setError(caught.message);
+        return;
+      }
+      setError("Không áp dụng được chỉnh sửa, vui lòng thử lại");
     },
   });
 
@@ -113,8 +124,10 @@ export function EditDialog({ photo, onClose, onSaved }: Props) {
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.save();
     context.translate(canvas.width / 2, canvas.height / 2);
-    context.rotate((rotate * Math.PI) / 180);
+    // Flip after rotation in output space (scale before rotate in Canvas 2D matrix order)
+    // to match server pipeline: crop -> rotate -> flop.
     context.scale(flipH ? -1 : 1, 1);
+    context.rotate((rotate * Math.PI) / 180);
     context.drawImage(
       image,
       sx,

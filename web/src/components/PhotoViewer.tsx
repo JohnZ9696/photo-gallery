@@ -9,14 +9,18 @@ type Props = {
   onDelete: () => Promise<void>;
 };
 
-function fullUrl(photo: Photo): string {
-  const variants = [...photo.variants].sort((a, b) => b.width - a.width);
-  return variants.find((variant) => variant.kind === "large")?.url ?? variants[0]?.url ?? "";
-}
+const SIZES = "(max-width: 900px) 100vw, 70vw";
 
 export function PhotoViewer({ photo, onClose, onEdit, onRestore, onDelete }: Props) {
   const [working, setWorking] = useState<"restore" | "delete" | null>(null);
   const [error, setError] = useState("");
+
+  const variants = [...photo.variants].sort((a, b) => a.width - b.width);
+  const fallback =
+    variants.find((variant) => variant.kind === "large") ??
+    variants[variants.length - 1] ??
+    variants[0];
+  const srcSet = variants.map((variant) => `${variant.url} ${variant.width}w`).join(", ");
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -76,13 +80,26 @@ export function PhotoViewer({ photo, onClose, onEdit, onRestore, onDelete }: Pro
         </button>
 
         <div className="viewer-image-wrap">
-          <img src={fullUrl(photo)} alt={photo.alt} />
+          <img
+            src={fallback?.url ?? ""}
+            srcSet={srcSet}
+            sizes={SIZES}
+            width={fallback?.width ?? photo.width}
+            height={fallback?.height ?? photo.height}
+            loading="eager"
+            decoding="async"
+            alt={photo.alt}
+          />
         </div>
 
         <aside className="viewer-info">
           <p className="eyebrow">Ảnh chia sẻ</p>
-          <h2>{photo.alt}</h2>
+          <h2>{photo.title || photo.alt}</h2>
           <dl className="meta-list">
+            <div>
+              <dt>Mô tả (alt)</dt>
+              <dd>{photo.alt}</dd>
+            </div>
             <div>
               <dt>Người đăng</dt>
               <dd>{photo.owner.displayName}</dd>

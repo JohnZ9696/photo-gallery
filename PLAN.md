@@ -81,7 +81,7 @@ photo-gallery/
 │   │   ├── schema.prisma
 │   │   └── migrations/
 │   └── src/
-│       ├── server.ts               # bootstrap: migrate check, storage ensure, worker
+│       ├── server.ts               # bootstrap: DB connect, storage ensure, cleanup worker
 │       ├── app.ts                  # Express app
 │       ├── config/
 │       │   ├── env.ts              # validate env bằng zod
@@ -91,15 +91,15 @@ photo-gallery/
 │       ├── auth/
 │       │   ├── password.ts         # argon2 hash/verify
 │       │   ├── session.ts          # tạo/thu hồi session, cookie
-│       │   ├── middleware.ts       # requireAuth, requireOwner
+│       │   ├── middleware.ts       # requireAuth, verifyOrigin
 │       │   └── routes.ts           # register/login/logout/me
+│       ├── cli/
+│       │   └── cleanup.ts          # CLI dọn tay: photo, orphan, retention
 │       ├── storage/
-│       │   ├── adapter.ts          # interface StorageAdapter
-│       │   └── s3.ts               # put/get/head/deleteMany/listPrefix
+│       │   ├── index.ts
+│       │   └── s3.ts               # StorageAdapter + S3Storage
 │       ├── http/
-│       │   ├── upload.ts           # busboy, giới hạn theo file
-│       │   ├── errors.ts
-│       │   └── media.ts
+│       │   └── upload.ts           # busboy, giới hạn theo file và tổng request (413)
 │       ├── services/
 │       │   ├── ingest.ts           # validate + normalize + variants + persist
 │       │   ├── variants.ts         # width plan, render, key naming
@@ -108,18 +108,13 @@ photo-gallery/
 │       │   ├── cleanup.ts          # job runner, orphan scan, journal
 │       │   └── photos.ts           # DTO, list, delete
 │       ├── routes/
-│       │   ├── auth.ts
+│       │   ├── health.ts
 │       │   ├── photos.ts
 │       │   └── media.ts
-│       ├── lib/
-│       │   ├── ids.ts
-│       │   ├── exif.ts
-│       │   ├── journal.ts
-│       │   └── concurrency.ts
-│       └── tests/
-│           ├── unit/
-│           ├── integration/
-│           └── fixtures/
+│       └── lib/
+│           ├── checksum.ts
+│           ├── errors.ts
+│           └── journal.ts
 ├── web/
 │   ├── package.json
 │   ├── vite.config.ts
@@ -140,11 +135,8 @@ photo-gallery/
 │       │   ├── Gallery.tsx
 │       │   ├── PhotoCard.tsx
 │       │   ├── PhotoViewer.tsx
-│       │   ├── EditDialog.tsx
-│       │   └── CleanupStatus.tsx
-│       └── styles/
-├── scripts/
-│   └── cleanup.ts                  # CLI dọn tay: photo, orphan, retention
+│       │   └── EditDialog.tsx
+│       └── styles.css
 └── .data/                          # upload temp + cleanup journal (gitignored; DB nằm trong volume PostgreSQL)
 ```
 
@@ -201,6 +193,7 @@ model Session {
 model Photo {
   id             String      @id            // "p01", "p02", ... (unique toàn hệ thống)
   ownerId        String
+  title          String      @default("")
   alt            String
   originalName   String
   masterKey      String?                    // photos/p01/master.webp, null sau purge
@@ -294,20 +287,20 @@ photos/
 └── p01/
     ├── master.webp                     # bản gốc đã chuẩn hóa, dùng cho mọi edit
     ├── v1/
-    │   ├── thumb-480w.webp
-    │   ├── medium-1024w.webp
+    │   ├── thumb-320w.webp
+    │   ├── medium-960w.webp
     │   └── large-1600w.webp
     └── v2/                             # sau khi crop/xoay/lật
-        ├── thumb-480w.webp
-        ├── medium-1024w.webp
+        ├── thumb-320w.webp
+        ├── medium-960w.webp
         └── large-1600w.webp
 ```
 
 - Photo ID dạng `p01`, `p02`… sinh tuần tự trong transaction.
-- Tối đa 3 variant: `thumb` 480w, `medium` 1024w, `large` 1600w.
+- Tối đa 3 variant: `thumb` 320w, `medium` 960w, `large` 1600w.
 - **Không upscale.** Nếu ảnh gốc nhỏ hơn width, bỏ width đó; khử trùng lặp width.
 - Ảnh 300px chỉ có 1 variant `thumb-300w` (hoặc giữ width gốc, tên key theo width thực tế).
-- Variant luôn là WebP, chất lượng server quy định (khoảng 80), strip toàn bộ metadata.
+- Variant luôn là WebP, chất lượng server quy định (khoảng 82), strip toàn bộ metadata.
 - Master là WebP chất lượng cao (khoảng 95), đã auto-orient + sRGB + strip metadata.
 - Version 1 được tạo khi upload. Edit/restore luôn tạo version `currentVersion + 1` (cấp phát qua `nextVersion`).
 - Photo ID unique toàn hệ thống; quyền sở hữu nằm ở `Photo.ownerId`, không mã hóa vào storage key. Nhờ vậy key ngắn, ổn định và không lộ thông tin user.
@@ -369,11 +362,12 @@ Quy tắc session:
 POST /api/photos
 Content-Type: multipart/form-data
 Fields:
-  files: 1..5 file (bắt buộc)
-  alts:  JSON string, mảng alt cùng thứ tự file (tùy chọn)
+  files / photos: 1..5 file (bắt buộc)
+  title / titles: tiêu đề ảnh (tùy chọn)
+  alts:           JSON string, mảng alt cùng thứ tự file (tùy chọn)
 ```
 
-Response `207 Multi-Status` (hoặc `200` nếu tất cả thành công), mỗi file một object:
+Response `207 Multi-Status` (hoặc `201` nếu tất cả thành công), mỗi file một object:
 
 ```json
 {
@@ -401,6 +395,7 @@ Response `207 Multi-Status` (hoặc `200` nếu tất cả thành công), mỗi 
 Mã lỗi từng file: `TOO_LARGE_BYTES`, `TOO_LARGE_PIXELS`, `INVALID_IMAGE`, `UNSUPPORTED_FORMAT`, `ANIMATED_UNSUPPORTED`, `STORAGE_ERROR`, `DB_ERROR`, `INTERNAL_ERROR`.
 
 - Vượt quá 5 file ở cấp request: `400 TOO_MANY_FILES`, không xử lý file nào.
+- Tổng dung lượng request vượt `MAX_REQUEST_BYTES` (55 MiB): `413 PAYLOAD_TOO_LARGE`, không xử lý file nào.
 - File bị từ chối: **không** tạo DB record, **không** để lại file.
 - JPEG/PNG/WebP hợp lệ đều được nhận; kiểm tra dựa trên nội dung thực.
 - `Photo.ownerId` lấy từ session, client không được gửi owner.
@@ -420,6 +415,7 @@ GET /api/photos?cursor=...&limit=24&scope=all   # scope=all | mine
   "items": [
     {
       "id": "p01",
+      "title": "Bờ biển",
       "alt": "Bãi biển lúc hoàng hôn",
       "width": 4032,
       "height": 3024,
@@ -429,22 +425,24 @@ GET /api/photos?cursor=...&limit=24&scope=all   # scope=all | mine
       "variants": [
         {
           "kind": "thumb",
-          "width": 480,
-          "height": 360,
-          "url": "/media/p01/v2/thumb",
+          "width": 320,
+          "height": 240,
+          "url": "/media/p01/v/2/thumb",
           "contentType": "image/webp"
         },
         {
           "kind": "medium",
-          "width": 1024,
-          "height": 768,
-          "url": "/media/p01/v2/medium"
+          "width": 960,
+          "height": 720,
+          "url": "/media/p01/v/2/medium",
+          "contentType": "image/webp"
         },
         {
           "kind": "large",
           "width": 1600,
           "height": 1200,
-          "url": "/media/p01/v2/large"
+          "url": "/media/p01/v/2/large",
+          "contentType": "image/webp"
         }
       ],
       "createdAt": "2026-11-23T08:00:00.000Z"
@@ -512,6 +510,7 @@ DELETE /api/photos/:id
 
 ```http
 GET /media/:photoId/v/:version/:kind    # kind = thumb | medium | large
+GET /media/:photoId/master              # bản gốc chuẩn hóa cho editor preview
 ```
 
 - Tra DB theo `(photoId, version, kind)` → stream object từ S3. Không nhận key tùy ý từ client.
@@ -533,23 +532,23 @@ GET /media/:photoId/v/:version/:kind    # kind = thumb | medium | large
 GET /api/health
 ```
 
-Trả trạng thái DB, bucket, worker lần chạy gần nhất.
+Trả trạng thái DB, bucket (`storage`), và lần chạy cleanup gần nhất (`lastCleanup`).
 
 ---
 
 ## 7. Pipeline upload
 
 ```text
-Request multipart
-  └─ Busboy: tối đa 5 part file, đếm byte từng part
-      └─ Với mỗi file (tuần tự, giới hạn memory):
-          1. Ghi stream ra temp file, dừng lưu và đánh dấu nếu vượt MAX_BYTES
+Request multipart (≤ MAX_REQUEST_BYTES = 55 MiB)
+  └─ Busboy: tối đa 5 part file, đếm byte từng part & tổng request (413)
+      └─ Với mỗi file (giới hạn concurrency = IMAGE_CONCURRENCY):
+          1. Ghi stream ra temp file, dừng lưu và đánh dấu nếu vượt MAX_UPLOAD_BYTES
           2. Sniff magic bytes (file-type) → chỉ jpeg/png/webp
           3. sharp metadata: width/height, pages (reject animated), format
           4. Kiểm tra width*height ≤ MAX_PIXELS, cạnh ≤ MAX_SIDE
           5. Decode thử với sharp (failOn: "error")
           6. Normalize: .rotate() auto-orient, to sRGB, strip metadata, WebP q95 → master
-          7. Sinh kế hoạch variant: 480/1024/1600, bỏ width > master width, dedupe
+          7. Sinh kế hoạch variant: 320/960/1600, bỏ width > master width, dedupe
           8. Render + upload master & variant lên storage
           9. Transaction DB: tạo Photo(ownerId=session.userId) + PhotoVersion(v1, PUBLISHED) + PhotoVariant
          10. Nếu DB lỗi: xóa các object vừa ghi; nếu xóa lỗi → cleanup journal + CleanupJob
@@ -571,10 +570,11 @@ Route upload yêu cầu session; nếu chưa đăng nhập trả `401` trước 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
 | `MAX_UPLOAD_FILES` | 5 | Số file tối đa/request |
-| `MAX_UPLOAD_BYTES` | 15 MB | Byte tối đa mỗi file |
-| `MAX_PIXELS` | 50,000,000 | Tổng pixel tối đa sau decode |
+| `MAX_UPLOAD_BYTES` | 10 MiB (`10485760`) | Byte tối đa mỗi file |
+| `MAX_REQUEST_BYTES` | 55 MiB (`57671680`) | Tổng byte tối đa toàn request (413) |
+| `MAX_PIXELS` | 40,000,000 | Tổng pixel tối đa sau decode |
 | `MAX_SIDE` | 12,000 | Cạnh tối đa |
-| `VARIANT_WIDTHS` | 480,1024,1600 | Width variant, tối đa 3 |
+| `VARIANT_WIDTHS` | 320,960,1600 | Width variant, tối đa 3 |
 | `MIN_CROP_SIZE` | 16 px | Cạnh nhỏ nhất của crop |
 | `IMAGE_CONCURRENCY` | 2 | Số ảnh xử lý song song tối đa |
 
@@ -658,7 +658,7 @@ Kiểm tra thêm trên server:
 
 `EditDialog`:
 
-1. Chỉ mở được khi `canEdit=true` (owner). Tải variant `large` (hoặc `medium` nếu không có large) để hiển thị; biết master width/height từ PhotoDTO.
+1. Chỉ mở được khi `canEdit=true` (owner). Tải `/media/{photoId}/master` để hiển thị và biết master width/height từ PhotoDTO, đảm bảo tọa độ crop khớp 1:1 ngay cả sau nhiều lần crop.
 2. Người dùng kéo crop, bấm xoay trái/phải, lật ngang.
 3. Canvas vẽ lại đúng thứ tự crop → rotate → flipH, hiển thị kết quả preview.
 4. Hiển thị kích thước output dự kiến và cảnh báo nếu crop không hợp lệ.
@@ -666,9 +666,9 @@ Kiểm tra thêm trên server:
 6. Server validate độc lập + kiểm tra owner, render bản chính thức, trả version mới; gallery hiển thị variant mới.
 7. `restore` gửi `expectedVersion`, server tạo version từ master.
 8. Nếu 409: hiển thị "Ảnh vừa được chỉnh sửa ở nơi khác", reload metadata, không tự ghi đè.
-9. Nếu 403: đóng editor, thông báo không có quyền.
+9. Nếu 403: đóng editor, refresh gallery.
 
-Mapping tọa độ: variant preview cùng tỉ lệ với master, nên crop trên UI được quy đổi về pixel master và làm tròn; server từ chối nếu ra ngoài biên.
+Mapping tọa độ: crop trên UI dùng phần trăm trên ảnh master preview, quy đổi về pixel master và làm tròn; server từ chối nếu ra ngoài biên.
 
 ---
 
@@ -677,18 +677,16 @@ Mapping tọa độ: variant preview cùng tỉ lệ với master, nên crop tr�
 ### 9.1 DOM mẫu
 
 ```tsx
-<picture>
-  <img
-    src={medium.url}
-    srcSet={variants.map(v => `${v.url} ${v.width}w`).join(", ")}
-    sizes="(max-width: 640px) 100vw, (max-width: 1200px) 50vw, 33vw"
-    width={medium.width}
-    height={medium.height}
-    loading={index < 4 ? "eager" : "lazy"}
-    decoding="async"
-    alt={photo.alt}
-  />
-</picture>
+<img
+  src={medium.url}
+  srcSet={variants.map(v => `${v.url} ${v.width}w`).join(", ")}
+  sizes="(max-width: 640px) 100vw, (max-width: 1100px) 50vw, 33vw"
+  width={medium.width}
+  height={medium.height}
+  loading={index < 4 ? "eager" : "lazy"}
+  decoding="async"
+  alt={photo.alt}
+/>
 ```
 
 - `src` mặc định là `medium` (không bao giờ mặc định file lớn nhất).
@@ -793,10 +791,11 @@ S3_FORCE_PATH_STYLE=true
 
 # upload / ảnh
 MAX_UPLOAD_FILES=5
-MAX_UPLOAD_BYTES=15728640
-MAX_PIXELS=50000000
+MAX_UPLOAD_BYTES=10485760
+MAX_REQUEST_BYTES=57671680
+MAX_PIXELS=40000000
 MAX_SIDE=12000
-VARIANT_WIDTHS=480,1024,1600
+VARIANT_WIDTHS=320,960,1600
 MIN_CROP_SIZE=16
 IMAGE_CONCURRENCY=2
 
@@ -811,12 +810,12 @@ CLEANUP_INTERVAL_MINUTES=15
 
 Compose:
 
-- `docker compose up -d postgres seaweedfs` — PostgreSQL 16 + SeaweedFS (master/volume/filer/S3 gateway), server tự chạy migration khi start.
+- `docker compose up -d` — PostgreSQL 16 + SeaweedFS (master/volume/filer/S3 gateway); chạy `npm run db:migrate` trước khi khởi động server.
 - SeaweedFS chạy một tiến trình `server -s3 -s3.config=/etc/seaweedfs/s3.json -dir=/data`, expose S3 gateway ở `localhost:8333`.
 - `infra/seaweedfs/s3.json` khai báo identity `gallery` với access/secret key khớp `S3_ACCESS_KEY`/`S3_SECRET_KEY`, quyền `Admin`, `Read`, `Write`, `List`, `Tagging`; không bật anonymous access.
 - `S3_FORCE_PATH_STYLE=true` bắt buộc với SeaweedFS. Server gọi `CreateBucket` nếu bucket chưa tồn tại (hoặc tạo tay: `aws --endpoint-url http://localhost:8333 s3 mb s3://photo-gallery`).
 - Volume bền cho PostgreSQL, SeaweedFS (`/data`) và `.data` (journal/temp). Tắt/bật lại container không mất user, photo, variant.
-- Pin image tag SeaweedFS cụ thể trong README; không dùng `latest` khi nghiệm thu.
+- Pin image tag SeaweedFS `chrislusf/seaweedfs:4.55` trong `docker-compose.yml` và `README.md`.
 
 ### 11.1 Mẫu SeaweedFS (S3 gateway)
 
@@ -832,7 +831,7 @@ services:
     volumes: ["pg_data:/var/lib/postgresql/data"]
 
   seaweedfs:
-    image: chrislusf/seaweedfs:<pin-tag>
+    image: chrislusf/seaweedfs:4.55
     command: >
       server -s3 -dir=/data
       -s3.config=/etc/seaweedfs/s3.json
@@ -842,7 +841,7 @@ services:
       - "8888:8888"   # filer (debug/local)
     volumes:
       - "seaweed_data:/data"
-      - "./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro"
+      - "./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro,Z"
 
 volumes:
   pg_data:
@@ -856,7 +855,7 @@ volumes:
     {
       "name": "gallery",
       "credentials": [
-        { "accessKey": "gallery", "secretKey": "thay-bang-secret-seaweedfs" }
+        { "accessKey": "gallery", "secretKey": "gallery-local-secret" }
       ],
       "actions": ["Admin", "Read", "List", "Tagging", "Write"]
     }
@@ -870,7 +869,7 @@ Lưu ý vận hành:
 - Cấu hình SDK: `endpoint: http://localhost:8333`, `region: us-east-1`, `forcePathStyle: true`, credentials từ env.
 - App gọi `HeadBucket`/`CreateBucket` khi start; nếu bucket đã có thì bỏ qua.
 - Kiểm tra nhanh: upload một object, restart container `seaweedfs`, đọc lại object và chạy `listPrefix("photos/")` phải còn dữ liệu.
-- Không commit secret thật; README hướng dẫn copy từ `.env` hoặc file mẫu.
+- Không commit secret thật; README hướng dẫn copy từ `.env.example` sang `.env`.
 
 
 ---
@@ -879,76 +878,76 @@ Lưu ý vận hành:
 
 ### M0 — Khung dự án & hạ tầng
 
-- [ ] npm workspaces, TypeScript strict, lint/format.
-- [ ] Express app + `/api/health`; Vite React app.
-- [ ] Docker compose PostgreSQL 16 + SeaweedFS S3 gateway; volume bền; `s3.json`.
-- [ ] Prisma schema PostgreSQL đầy đủ (User, Session, Photo, Version, Variant, CleanupJob) + migration; `.env.example`; `.gitignore`.
-- [ ] Storage adapter S3: `ensureBucket`, `put`, `getStream`, `head`, `deleteMany`, `listPrefix`.
-- [ ] README khung + bảng retention + hướng dẫn PostgreSQL và SeaweedFS local.
+- [x] npm workspaces, TypeScript strict, lint/format.
+- [x] Express app + `/api/health`; Vite React app.
+- [x] Docker compose PostgreSQL 16 + SeaweedFS S3 gateway (`4.55`); volume bền; `s3.json`.
+- [x] Prisma schema PostgreSQL đầy đủ (User, Session, Photo, Version, Variant, CleanupJob) + migration; `.env.example`; `.gitignore`.
+- [x] Storage adapter S3: `ensureBucket`, `put`, `getStream`, `head`, `deleteMany`, `listPrefix`.
+- [x] README khung + bảng retention + hướng dẫn PostgreSQL và SeaweedFS local.
 
 **Done:** server và web chạy; Postgres lưu user/photo qua restart; health báo DB + storage OK.
 
 ### M1 — Đăng ký, đăng nhập, session
 
-- [ ] `POST /api/auth/register`, `login`, `logout`, `GET /api/auth/me`.
-- [ ] Hash argon2id; session token ngẫu nhiên + SHA-256 trong DB; cookie httpOnly/SameSite.
-- [ ] Middleware `requireAuth`; rate limit auth; validate email/password/displayName.
-- [ ] LoginPage/RegisterPage/AuthContext/ProtectedRoute; header hiển thị user + đăng xuất.
-- [ ] Test: register trùng email, login sai, cookie hết hạn, logout thu hồi session.
+- [x] `POST /api/auth/register`, `login`, `logout`, `GET /api/auth/me`.
+- [x] Hash argon2id; session token ngẫu nhiên + SHA-256 trong DB; cookie httpOnly/SameSite.
+- [x] Middleware `requireAuth`; rate limit auth; validate email/password/displayName.
+- [x] LoginPage/RegisterPage/AuthContext/ProtectedRoute; header hiển thị user + đăng xuất.
+- [x] Test: register trùng email, login sai, cookie hết hạn, logout thu hồi session.
 
 **Done:** user đăng ký/đăng nhập được; route bảo vệ trả 401 khi chưa login; không lộ passwordHash.
 
 ### M2 — Upload & variant
 
-- [ ] Busboy nhận tối đa 5 file, giới hạn byte từng file, không hủy file khác.
-- [ ] Magic bytes + sharp decode + pixel/side validation; strip EXIF.
-- [ ] Normalize master; sinh tối đa 3 variant; key naming; checksum.
-- [ ] Transaction Photo(ownerId) + v1 + variants; per-file result; DB failure cleanup + journal.
-- [ ] Test JPEG/PNG hợp lệ, file giả, quá byte, quá pixel, hỗn hợp.
+- [x] Busboy nhận tối đa 5 file, giới hạn byte từng file & tổng request 55 MiB (413), không hủy file khác.
+- [x] Magic bytes + sharp decode + pixel/side validation (40 MP); strip EXIF.
+- [x] Normalize master; sinh tối đa 3 variant (320/960/1600); key naming; checksum.
+- [x] Transaction Photo(ownerId) + v1 + variants; per-file result; DB failure cleanup + journal.
+- [x] Test JPEG/PNG hợp lệ, file giả, file cắt cụt, quá byte, quá pixel, hỗn hợp.
 
 **Done:** upload 1–5 ảnh trả kết quả riêng từng file; chỉ ảnh thật được lưu; DB không có record/file rác.
 
 ### M3 — Gallery chung, responsive & media
 
-- [ ] `GET /api/photos` DTO + cursor + `scope=all|mine`, kèm owner và `canEdit`.
-- [ ] Media proxy `/media/:id/v/:version/:kind` yêu cầu auth, Content-Type, Cache-Control private, ETag.
-- [ ] React Gallery + PhotoCard với `srcset`, `sizes`, width/height, loading, alt; hiển thị owner.
-- [ ] Upload UI hiển thị kết quả/lỗi từng file; tab Tất cả/Ảnh của tôi.
-- [ ] Test network: viewport nhỏ chọn thumb, desktop chọn medium/large; không mặc định large.
-- [ ] Test user B xem được ảnh user A nhưng không thấy nút sửa/xóa.
+- [x] `GET /api/photos` DTO + cursor + `scope=all|mine`, kèm owner và `canEdit`.
+- [x] Media proxy `/media/:id/v/:version/:kind` yêu cầu auth, Content-Type, Cache-Control private, ETag.
+- [x] React Gallery + PhotoCard với `srcset`, `sizes`, width/height, loading, alt; hiển thị owner.
+- [x] Upload UI hiển thị kết quả/lỗi từng file; tab Tất cả/Ảnh của tôi.
+- [ ] Test Playwright network: viewport nhỏ chọn thumb, desktop chọn medium/large; không mặc định large.
+- [x] Test user B xem được ảnh user A nhưng không thấy nút sửa/xóa.
 
 **Done:** DOM/network/headers đạt mục 13; gallery chung hoạt động đúng quyền xem.
 
 ### M4 — Chỉnh sửa, version, restore
 
-- [ ] Zod strict cho crop/rotate/flip/expectedVersion; validate biên trên master.
-- [ ] Kiểm tra owner ở service + route; user khác 403.
-- [ ] Version allocation + STAGED + publish CAS + supersede version cũ.
-- [ ] Render từ master theo thứ tự crop → rotate → flop; strip EXIF.
-- [ ] Restore tạo version identity từ master.
-- [ ] EditDialog canvas preview; gửi params; xử lý 409/403.
-- [ ] Test edit 2 lần liên tiếp vẫn bắt đầu từ master; EXIF/GPS absent; orientation pixel đúng.
+- [x] Zod strict cho crop/rotate/flip/expectedVersion; validate biên trên master.
+- [x] Kiểm tra owner ở service + route; user khác 403.
+- [x] Version allocation + STAGED + publish CAS + supersede version cũ.
+- [x] Render từ master theo thứ tự crop → rotate → flop; strip EXIF.
+- [x] Restore tạo version identity từ master.
+- [x] EditDialog canvas preview; gửi params; xử lý 409/403.
+- [x] Test edit 2 lần liên tiếp vẫn bắt đầu từ master; EXIF/GPS absent; orientation pixel đúng.
 
 **Done:** version mới dưới `photos/p01/v2/`; gallery cập nhật; không variant nào còn GPS; chỉ owner sửa được.
 
 ### M5 — Xóa & cleanup
 
-- [ ] DELETE ẩn ngay, kiểm tra owner, purge file + DB, retry job.
-- [ ] Cleanup job cho staged/superseded/deleted/orphan/journal + session hết hạn.
-- [ ] CLI cleanup + startup recovery + interval worker.
-- [ ] README retention table đồng bộ config.
-- [ ] Test: xóa → storage prefix rỗng, DB record/variant sạch; xóa file lỗi → job retry.
+- [x] DELETE ẩn ngay, kiểm tra owner, purge file + DB, retry job.
+- [x] Cleanup job cho staged/superseded/deleted/orphan/journal + session hết hạn.
+- [x] CLI cleanup + startup recovery + interval worker.
+- [x] README retention table đồng bộ config.
+- [x] Test: xóa → storage prefix rỗng, DB record/variant sạch; xóa file lỗi → job retry.
 
 **Done:** sau `npm run cleanup -- --photo p01`, storage không còn object, DB không còn/đánh dấu purged.
 
 ### M6 — Nghiệm thu & hardening
 
 - [ ] Playwright: register/login, upload, gallery attrs, responsive currentSrc, xem chéo user, edit preview/submit, restore, delete.
-- [ ] Test restart: upload → restart server → login cũ vẫn dùng được, gallery + media URL hoạt động.
-- [ ] Test DB failure injection sau upload → file được xóa/journal ghi lại.
-- [ ] Test SeaweedFS S3 gateway (bucket, path-style, multipart, delete prefix).
-- [ ] README đầy đủ: setup PostgreSQL + SeaweedFS, auth, API, retention, lệnh test, checklist.
-- [ ] Logging requestId, error code thống nhất, dọn temp file.
+- [x] Test restart: upload → restart app → login cũ vẫn dùng được, gallery + media URL hoạt động.
+- [x] Test DB failure injection sau upload → file được xóa/journal ghi lại.
+- [x] Test SeaweedFS S3 gateway (bucket, path-style, multipart, delete prefix).
+- [x] README đầy đủ: setup PostgreSQL + SeaweedFS, auth, API, retention, lệnh test, checklist.
+- [x] Logging requestId, error code thống nhất, dọn temp file.
 
 **Done:** toàn bộ checklist mục 13 pass.
 
@@ -965,12 +964,12 @@ Lưu ý vận hành:
 | Chỉ owner được sửa/xóa | B gọi edit/delete ảnh của A | `403 FORBIDDEN`; không tạo version/file, không xóa gì |
 | Lọc gallery | `GET /api/photos?scope=mine` với B | Chỉ ảnh B upload |
 | Upload JPEG + PNG | Upload 1 JPEG, 1 PNG; query DB | Có `Photo` gắn đúng `ownerId`, v1 `PUBLISHED`, 1–3 `PhotoVariant` mỗi ảnh |
-| Trộn file hợp lệ + file giả | Upload `real.jpg` + `fake.jpg` (text) | Chỉ `real.jpg` có Photo/file; result của fake là `INVALID_IMAGE` |
-| Vượt byte / pixel | Upload file >15MB, ảnh >50MP | Không có Photo, không có object key tương ứng; result lỗi tương ứng |
+| Trộn file hợp lệ + file giả | Upload `real.jpg` + `fake.jpg` (text) + truncated | Chỉ `real.jpg` có Photo/file; result của fake/truncated là `INVALID_IMAGE` |
+| Vượt byte / pixel / tổng request | Upload file >10 MiB, ảnh >40 MP, request >55 MiB | Không có Photo/object tương ứng; request >55 MiB trả `413` |
 | DB lỗi sau khi ghi file | Bật fault injection ở bước insert; quan sát storage + journal | Object vừa ghi bị xóa; nếu xóa lỗi có entry journal/job |
 | Restart server | Upload → stop/start → login/session cũ + mở gallery & URL media | Session còn hiệu lực, gallery render, media 200 với header đúng |
-| Gallery chọn variant phù hợp | Playwright set viewport 375/1440; đọc `img.currentSrc` | Mobile chọn 480w, desktop chọn 1024/1600 phù hợp; `src` không phải large |
-| Content-Type + Cache-Control | `curl -I -b cookie.txt /media/p01/v2/medium` | `image/webp`; `private, max-age=31536000, immutable`; `Vary: Cookie` |
+| Gallery chọn variant phù hợp | Playwright set viewport 375/1440; đọc `img.currentSrc` | Mobile chọn 320w, desktop chọn 960/1600 phù hợp; `src` không phải large |
+| Content-Type + Cache-Control | `curl -I -b cookie.txt /media/p01/v/2/medium` | `image/webp`; `private, max-age=31536000, immutable`; `Vary: Cookie` |
 | DOM attributes | Inspect `img` | Có `srcset`, `sizes`, `width`, `height`, `loading`, `alt` |
 | Hướng ảnh sau xử lý | Upload JPEG có EXIF orientation 6; edit rotate 90; so pixel | Ảnh hiển thị đúng chiều |
 | Không còn GPS | `exiftool` trên tất cả variant + master | Không có `GPS*`, không có EXIF block |
@@ -1050,17 +1049,17 @@ Lưu ý vận hành:
 
 ## 16. Definition of Done
 
-- [ ] Đăng ký/đăng nhập/đăng xuất; session cookie; route ảnh yêu cầu auth.
-- [ ] Mọi user đã đăng nhập xem được ảnh của nhau; chỉ owner được sửa/xóa/restore.
-- [ ] PostgreSQL local lưu user, session, photo, version, variant; giữ nguyên qua restart.
-- [ ] Upload 1–5 ảnh/request, kết quả riêng từng file, đúng validation thật.
-- [ ] JPEG/PNG tạo Photo + tối đa 3 variant; DB chỉ lưu storage key.
-- [ ] Gallery dùng `srcset/sizes/width/height/loading/alt`, tải variant phù hợp.
-- [ ] Media trả đúng Content-Type + Cache-Control; hoạt động sau restart.
-- [ ] Edit/restore luôn từ master; version mới dưới `photos/{id}/v{n}/`; publish an toàn.
-- [ ] Chỉ nhận crop hợp lệ, rotate 0/90/180/270, flipH boolean.
-- [ ] Variant sau xử lý đúng hướng, không còn EXIF/GPS.
-- [ ] Xóa ảnh ẩn ngay, dọn file + DB; cleanup retention/orphan/staged/journal chạy được.
-- [ ] SeaweedFS S3 là storage duy nhất; không có dependency MinIO.
-- [ ] README có bảng retention, hướng dẫn PostgreSQL + SeaweedFS, lệnh chạy test và checklist nghiệm thu.
-- [ ] Test unit + integration + E2E pass; có bằng chứng cho ma trận mục 13.
+- [x] Đăng ký/đăng nhập/đăng xuất; session cookie; route ảnh yêu cầu auth.
+- [x] Mọi user đã đăng nhập xem được ảnh của nhau; chỉ owner được sửa/xóa/restore.
+- [x] PostgreSQL local lưu user, session, photo, version, variant; giữ nguyên qua restart.
+- [x] Upload 1–5 ảnh/request, kết quả riêng từng file, đúng validation thật.
+- [x] JPEG/PNG tạo Photo + tối đa 3 variant; DB chỉ lưu storage key.
+- [x] Gallery dùng `srcset/sizes/width/height/loading/alt`, tải variant phù hợp.
+- [x] Media trả đúng Content-Type + Cache-Control; hoạt động sau restart.
+- [x] Edit/restore luôn từ master; version mới dưới `photos/{id}/v{n}/`; publish an toàn.
+- [x] Chỉ nhận crop hợp lệ, rotate 0/90/180/270, flipH boolean.
+- [x] Variant sau xử lý đúng hướng, không còn EXIF/GPS.
+- [x] Xóa ảnh ẩn ngay, dọn file + DB; cleanup retention/orphan/staged/journal chạy được.
+- [x] SeaweedFS S3 là storage duy nhất; không có dependency MinIO.
+- [x] README có bảng retention, hướng dẫn PostgreSQL + SeaweedFS, lệnh chạy test và checklist nghiệm thu.
+- [x] Test unit + integration + EXIF pass; [ ] Playwright E2E pass (cần cài Chromium binary).

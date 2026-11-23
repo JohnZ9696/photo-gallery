@@ -9,7 +9,7 @@ Photo gallery full-stack: React + Node.js + PostgreSQL + **SeaweedFS S3 gateway*
 - Upload tối đa 5 ảnh/request, trả kết quả riêng từng file.
 - Kiểm tra ảnh thật bằng magic bytes + decode `sharp`; không tin extension/MIME.
 - Chuẩn hóa master: auto-orient, sRGB, WebP, strip EXIF.
-- Tạo tối đa 3 variant WebP (480/1024/1600, không upscale).
+- Tạo tối đa 3 variant WebP (320/960/1600, không upscale).
 - Gallery dùng `srcset`, `sizes`, `width`, `height`, `loading`, `alt`.
 - Chỉnh sửa: crop, xoay 0/90/180/270, lật ngang, khôi phục.
 - Browser preview bằng canvas trước khi gửi tham số; server validate lại.
@@ -32,18 +32,18 @@ Photo gallery full-stack: React + Node.js + PostgreSQL + **SeaweedFS S3 gateway*
 
 ## Chạy local
 
-Yêu cầu: Node.js 22+, Docker Desktop.
+Yêu cầu: Node.js 22+, Docker Desktop / Docker Engine.
 
 ```bash
 cp .env.example .env
 
-# PostgreSQL + SeaweedFS
+# PostgreSQL + SeaweedFS (seaweedfs:4.55)
 docker compose up -d
 
 # dependencies (npm workspaces)
 npm install
 
-# Prisma client + migration
+# Prisma client + migration (tự động nạp .env)
 npm run db:generate
 npm run db:migrate
 
@@ -61,6 +61,7 @@ npm run db:migrate -- --name init
 
 ### SeaweedFS
 
+- Image pinned: `chrislusf/seaweedfs:4.55`
 - S3 gateway: http://localhost:8333
 - Filer: http://localhost:8888
 - Master: http://localhost:9333
@@ -89,12 +90,12 @@ photos/
 └── p01/
     ├── master.webp                 # bản gốc chuẩn hóa, mọi edit đọc file này
     ├── v1/
-    │   ├── thumb-480w.webp
-    │   ├── medium-1024w.webp
+    │   ├── thumb-320w.webp
+    │   ├── medium-960w.webp
     │   └── large-1600w.webp
     └── v2/                         # version sau crop/xoay/lật
-        ├── thumb-480w.webp
-        ├── medium-1024w.webp
+        ├── thumb-320w.webp
+        ├── medium-960w.webp
         └── large-1600w.webp
 ```
 
@@ -111,14 +112,14 @@ photos/
 | POST | `/api/auth/logout` | Xóa session hiện tại |
 | GET | `/api/auth/me` | `{ user: UserDTO \| null }` |
 | GET | `/api/photos?scope=all\|mine&cursor=&limit=` | Gallery chung / của tôi |
-| POST | `/api/photos` | Multipart `files` (1–5), `alts` (JSON array) |
+| POST | `/api/photos` | Multipart `files` / `photos` (1–5), `title` / `titles`, `alts` (JSON array) |
 | GET | `/api/photos/:id` | Chi tiết ảnh |
 | POST | `/api/photos/:id/edits` | Crop/rotate/flip, tạo version mới |
 | POST | `/api/photos/:id/restore` | Khôi phục từ master |
 | DELETE | `/api/photos/:id` | Ẩn + purge file/DB |
 | GET | `/media/:photoId/v/:version/:kind` | Stream variant (cần đăng nhập) |
 | GET | `/media/:photoId/master` | Bản gốc chuẩn hóa cho editor preview (cần đăng nhập) |
-| GET | `/api/health` | DB + storage health |
+| GET | `/api/health` | DB + storage + `lastCleanup` health |
 
 Edit payload:
 
@@ -146,7 +147,7 @@ Bảng dưới đây là nguồn tham chiếu; giá trị thực tế lấy từ
 | `superseded_version` | Version SUPERSEDED | 7 ngày | Xóa file, variant `cleanedAt` |
 | `deleted_photo` | Photo DELETED, retry | 24 giờ | Xóa toàn bộ prefix, xóa DB |
 | `orphan_object` | Object không có trong DB | 24 giờ | Xóa object |
-| `journal_keys` | Key trong cleanup journal | 24 giờ | Xóa file, xóa dòng journal |
+| `journal_keys` | Key trong cleanup journal | 24 giờ | Xóa file trên startup/interval, xóa dòng journal |
 | `expired_session` | Session hết hạn | Ngay lập tức | Xóa bản ghi session |
 
 Lệnh cleanup thủ công:
@@ -167,24 +168,25 @@ Xem `.env.example`. Các nhóm chính:
 - `DATABASE_URL`
 - `SESSION_SECRET`, `SESSION_TTL_DAYS`, `COOKIE_SECURE`
 - `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_FORCE_PATH_STYLE`
-- `MAX_UPLOAD_FILES`, `MAX_UPLOAD_BYTES`, `MAX_PIXELS`, `MAX_SIDE`
-- `VARIANT_WIDTHS`, `MIN_CROP_SIZE`
+- `MAX_UPLOAD_FILES`, `MAX_UPLOAD_BYTES` (10 MiB), `MAX_REQUEST_BYTES` (55 MiB → 413), `MAX_PIXELS` (40M), `MAX_SIDE`
+- `VARIANT_WIDTHS` (`320,960,1600`), `MIN_CROP_SIZE`
 - `RETENTION_*`, `CLEANUP_INTERVAL_MINUTES`
 
 ## Kiểm thử / nghiệm thu nhanh
 
 ```bash
 npm run typecheck
+npm run test
 npm run build
 ```
 
 Checklist thủ công:
 
 1. Đăng ký user A, upload JPEG + PNG.
-2. Upload file text đổi đuôi `.jpg` → chỉ file thật được lưu.
-3. Upload >15MB hoặc >50MP → không có Photo/file.
+2. Upload file text đổi đuôi `.jpg` hoặc file ảnh cắt cụt cuối → chỉ file thật được lưu.
+3. Upload file >10 MiB hoặc >40M pixel → không có Photo/file; tổng request >55 MiB → server trả `413`.
 4. Mở gallery, kiểm tra `<img>` có `srcset`, `sizes`, `width`, `height`, `loading`, `alt`.
-5. DevTools Network: mobile tải 480w, desktop tải 1024/1600; `src` mặc định không phải large.
+5. DevTools Network: mobile tải 320w, desktop tải 960/1600; `src` mặc định không phải large.
 6. `curl -I -b cookie.txt http://localhost:3000/media/p02/v/1/medium`:
    - `Content-Type: image/webp`
    - `Cache-Control: private, max-age=31536000, immutable`
@@ -202,5 +204,5 @@ Checklist thủ công:
 - Cookie `httpOnly`, `SameSite=Lax`, `Secure` khi chạy HTTPS.
 - Rate limit login/register.
 - Kiểm tra `Origin` cho mutation (CSRF).
-- Media yêu cầu session; cache `private` + `Vary: Cookie`.
+- Media yêu cầu session; cache `private, max-age=31536000, immutable` + `Vary: Cookie` và hỗ trợ conditional request `If-None-Match` trả `304 Not Modified`. (Lưu ý: Slide 28 đề cập public cache/CDN cho ảnh công khai; do ứng dụng yêu cầu xác thực người dùng để bảo vệ quyền truy cập media, `private` là bắt buộc theo Slide 28 *"Chỉ cho phép cache dùng chung đối với ảnh công khai"* để tránh rò rỉ dữ liệu qua CDN/shared proxy).
 - Không trả `passwordHash` hay storage key ra client.
