@@ -1,5 +1,5 @@
 import { z } from "zod";
-import sharp from "sharp";
+import sharp, { type Channels } from "sharp";
 import { env } from "../config/env.js";
 import { prisma } from "../db/prisma.js";
 import { sha256 } from "../lib/checksum.js";
@@ -41,7 +41,11 @@ export type EditParams = z.infer<typeof editParamsSchema>;
 
 type Crop = NonNullable<EditParams["crop"]>;
 
-function validateCrop(crop: Crop | null | undefined, width: number, height: number): Crop | null {
+export function validateCrop(
+  crop: Crop | null | undefined,
+  width: number,
+  height: number,
+): Crop | null {
   if (!crop) return null;
   if (crop.width < env.MIN_CROP_SIZE || crop.height < env.MIN_CROP_SIZE) {
     throw unprocessable(
@@ -65,23 +69,54 @@ function outputSize(crop: Crop | null, masterWidth: number, masterHeight: number
   return { width, height };
 }
 
-async function renderEditedVariants(
+export async function renderEditedVariants(
   masterBuffer: Buffer,
   crop: Crop | null,
   rotate: number,
   flipH: boolean,
   widths: number[],
 ): Promise<RenderedVariant[]> {
+  const hasTransform = rotate !== 0 || flipH;
+  let sourceInput: Buffer = masterBuffer;
+  let rawOpts: { width: number; height: number; channels: Channels } | undefined;
+
+  if (crop && hasTransform) {
+    // Both crop and rotate/flip are requested:
+    // Extract crop first to avoid libvips rotate-before-extract ordering bug
+    const extracted = await sharp(masterBuffer, {
+      limitInputPixels: env.MAX_PIXELS,
+      failOn: "error",
+      sequentialRead: true,
+    })
+      .extract({
+        left: crop.x,
+        top: crop.y,
+        width: crop.width,
+        height: crop.height,
+      })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    sourceInput = extracted.data;
+    rawOpts = {
+      width: extracted.info.width,
+      height: extracted.info.height,
+      channels: extracted.info.channels,
+    };
+  }
+
   const variants: RenderedVariant[] = [];
 
   for (let index = 0; index < widths.length; index += 1) {
-    let pipeline = sharp(masterBuffer, {
+    const width = widths[index];
+    let pipeline = sharp(sourceInput, {
+      ...(rawOpts ? { raw: rawOpts } : {}),
       limitInputPixels: env.MAX_PIXELS,
       failOn: "error",
       sequentialRead: true,
     });
 
-    if (crop) {
+    if (crop && !hasTransform) {
       pipeline = pipeline.extract({
         left: crop.x,
         top: crop.y,
@@ -89,10 +124,14 @@ async function renderEditedVariants(
         height: crop.height,
       });
     }
-    if (rotate !== 0) pipeline = pipeline.rotate(rotate);
-    if (flipH) pipeline = pipeline.flop();
 
-    const width = widths[index];
+    if (rotate !== 0) {
+      pipeline = pipeline.rotate(rotate);
+    }
+    if (flipH) {
+      pipeline = pipeline.flop();
+    }
+
     const { data, info } = await pipeline
       .resize({ width, withoutEnlargement: true, fit: "inside" })
       .webp({ quality: 82, effort: 4 })

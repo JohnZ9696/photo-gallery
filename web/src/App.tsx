@@ -10,9 +10,11 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route element={<ProtectedRoute />}>
-        <Route path="/" element={<GalleryPage />} />
+        <Route path="/" element={<Navigate to="/explore" replace />} />
+        <Route path="/explore" element={<GalleryPage scope="all" />} />
+        <Route path="/my-photos" element={<GalleryPage scope="mine" />} />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/explore" replace />} />
     </Routes>
   );
 }

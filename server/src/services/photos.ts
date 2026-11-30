@@ -6,6 +6,7 @@ import { photoPrefix } from "./variants.js";
 
 export type PhotoDto = {
   id: string;
+  title: string;
   alt: string;
   width: number;
   height: number;
@@ -39,6 +40,7 @@ export function toPhotoDto(photo: PhotoWithRelations, viewerId: string): PhotoDt
 
   return {
     id: photo.id,
+    title: photo.title || photo.alt,
     alt: photo.alt,
     width: photo.masterWidth,
     height: photo.masterHeight,
@@ -75,19 +77,19 @@ export async function getOwnedReadyPhoto(photoId: string, userId: string) {
   return photo;
 }
 
-function encodeCursor(photo: Pick<Photo, "id" | "createdAt">): string {
-  return Buffer.from(`${photo.createdAt.toISOString()}|${photo.id}`, "utf8").toString("base64url");
+function encodeCursor(photo: Pick<Photo, "seq" | "createdAt">): string {
+  return Buffer.from(`${photo.createdAt.toISOString()}|${photo.seq}`, "utf8").toString("base64url");
 }
 
-function decodeCursor(cursor: string): { createdAt: Date; id: string } | null {
+function decodeCursor(cursor: string): { createdAt: Date; seq: number } | null {
   try {
     const decoded = Buffer.from(cursor, "base64url").toString("utf8");
     const separator = decoded.indexOf("|");
     if (separator <= 0) return null;
     const createdAt = new Date(decoded.slice(0, separator));
-    const id = decoded.slice(separator + 1);
-    if (Number.isNaN(createdAt.getTime()) || !id) return null;
-    return { createdAt, id };
+    const seq = Number.parseInt(decoded.slice(separator + 1), 10);
+    if (Number.isNaN(createdAt.getTime()) || !Number.isInteger(seq)) return null;
+    return { createdAt, seq };
   } catch {
     return null;
   }
@@ -109,13 +111,13 @@ export async function listPhotos(options: {
   if (decoded) {
     where.OR = [
       { createdAt: { lt: decoded.createdAt } },
-      { createdAt: decoded.createdAt, id: { lt: decoded.id } },
+      { createdAt: decoded.createdAt, seq: { lt: decoded.seq } },
     ];
   }
 
   const photos = await prisma.photo.findMany({
     where,
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    orderBy: [{ createdAt: "desc" }, { seq: "desc" }],
     take: options.limit + 1,
     include: {
       owner: { select: { id: true, displayName: true } },
@@ -191,6 +193,11 @@ export async function purgeDeletedPhoto(photoId: string): Promise<void> {
   }
 
   await storage.deletePrefix(photoPrefix(photoId));
+
+  const remaining = await storage.listPrefix(photoPrefix(photoId));
+  if (remaining.length > 0) {
+    throw new Error(`Prefix ${photoPrefix(photoId)} vẫn còn ${remaining.length} object chưa xóa`);
+  }
 
   await prisma.photo.delete({ where: { id: photoId } });
 

@@ -20,6 +20,7 @@ const SUPPORTED_FORMATS = new Set(["jpg", "jpeg", "png", "webp"]);
 export type IngestInput = {
   tempPath: string;
   originalName: string;
+  title: string;
   alt: string;
   ownerId: string;
 };
@@ -69,7 +70,14 @@ export async function ingestFile(input: IngestInput): Promise<IngestOutcome> {
       limitInputPixels: env.MAX_PIXELS,
       failOn: "error",
     }).metadata();
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/pixel limit/i.test(message)) {
+      throw badRequest(
+        "TOO_LARGE_PIXELS",
+        `Ảnh vượt quá giới hạn ${env.MAX_PIXELS.toLocaleString("en-US")} pixel`,
+      );
+    }
     throw badRequest("INVALID_IMAGE", "Không thể giải mã file ảnh");
   }
 
@@ -102,7 +110,14 @@ export async function ingestFile(input: IngestInput): Promise<IngestOutcome> {
   let master;
   try {
     master = await normalizeMaster(source);
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/pixel limit/i.test(message)) {
+      throw badRequest(
+        "TOO_LARGE_PIXELS",
+        `Ảnh vượt quá giới hạn ${env.MAX_PIXELS.toLocaleString("en-US")} pixel`,
+      );
+    }
     throw badRequest("INVALID_IMAGE", "Không thể chuẩn hóa file ảnh");
   }
 
@@ -120,20 +135,21 @@ export async function ingestFile(input: IngestInput): Promise<IngestOutcome> {
   const masterStorageKey = masterKey(photoId);
   const writtenKeys: string[] = [];
 
+  const variantRows: Array<{
+    version: number;
+    kind: string;
+    storageKey: string;
+    contentType: string;
+    width: number;
+    height: number;
+    bytes: number;
+    checksum: string;
+  }> = [];
+
   try {
     await storage.put(masterStorageKey, master.buffer, "image/webp");
     writtenKeys.push(masterStorageKey);
 
-    const variantRows: Array<{
-      version: number;
-      kind: string;
-      storageKey: string;
-      contentType: string;
-      width: number;
-      height: number;
-      bytes: number;
-      checksum: string;
-    }> = [];
     for (const variant of variants) {
       const key = variantKey(photoId, 1, variant.kind, variant.width);
       await storage.put(key, variant.buffer, "image/webp");
@@ -149,48 +165,46 @@ export async function ingestFile(input: IngestInput): Promise<IngestOutcome> {
         checksum: variant.checksum,
       });
     }
+  } catch {
+    await cleanupWrittenKeys(writtenKeys, photoId);
+    throw new ApiError(500, "STORAGE_ERROR", "Không ghi được file ảnh lên storage");
+  }
 
-    try {
-      await prisma.$transaction(async (tx) => {
-        await tx.photo.create({
-          data: {
-            id: photoId,
-            ownerId: input.ownerId,
-            alt: input.alt.slice(0, 300),
-            originalName: input.originalName.slice(0, 255),
-            masterKey: masterStorageKey,
-            masterWidth: master.width,
-            masterHeight: master.height,
-            masterBytes: master.bytes,
-            masterChecksum: master.checksum,
-            format: detected.ext,
-            currentVersion: 1,
-            nextVersion: 2,
-            versions: {
-              create: {
-                version: 1,
-                paramsJson: JSON.stringify({ crop: null, rotate: 0, flipH: false }),
-                status: "PUBLISHED",
-                publishedAt: new Date(),
-              },
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.photo.create({
+        data: {
+          id: photoId,
+          ownerId: input.ownerId,
+          title: input.title.slice(0, 200),
+          alt: input.alt.slice(0, 300),
+          originalName: input.originalName.slice(0, 255),
+          masterKey: masterStorageKey,
+          masterWidth: master.width,
+          masterHeight: master.height,
+          masterBytes: master.bytes,
+          masterChecksum: master.checksum,
+          format: detected.ext,
+          currentVersion: 1,
+          nextVersion: 2,
+          versions: {
+            create: {
+              version: 1,
+              paramsJson: JSON.stringify({ crop: null, rotate: 0, flipH: false }),
+              status: "PUBLISHED",
+              publishedAt: new Date(),
             },
-            variants: { create: variantRows },
           },
-        });
+          variants: { create: variantRows },
+        },
       });
-    } catch (error) {
-      await cleanupWrittenKeys(writtenKeys, photoId);
-      if (error instanceof Prisma.PrismaClientKnownRequestError) {
-        throw new ApiError(500, "DB_ERROR", "Không lưu được metadata ảnh");
-      }
-      throw error;
-    }
+    });
   } catch (error) {
-    if (!(error instanceof ApiError)) {
-      await cleanupWrittenKeys(writtenKeys, photoId);
-      throw new ApiError(500, "STORAGE_ERROR", "Không ghi được file ảnh lên storage");
+    await cleanupWrittenKeys(writtenKeys, photoId);
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      throw new ApiError(500, "DB_ERROR", "Không lưu được metadata ảnh");
     }
-    throw error;
+    throw new ApiError(500, "DB_ERROR", "Không lưu được metadata ảnh");
   }
 
   return {

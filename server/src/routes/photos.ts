@@ -35,11 +35,36 @@ photosRouter.get("/:id", async (req, res) => {
   res.json({ photo });
 });
 
+function parseFieldList(raw: string | undefined, repeated: string[] | undefined): string[] {
+  if (typeof raw === "string") {
+    const cleaned = raw.replace(/^\uFEFF/, "").trim();
+    if (cleaned.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(cleaned);
+        if (Array.isArray(parsed)) {
+          return parsed.map((item) => String(item ?? "").trim());
+        }
+      } catch {
+        // Fall through to treating raw as a single value.
+      }
+    }
+    if (cleaned.length > 0) return [cleaned];
+  }
+  if (repeated && repeated.length > 0) {
+    return repeated.map((item) => item.trim());
+  }
+  return [];
+}
+
 photosRouter.post("/", async (req, res, next) => {
   let parsed;
   try {
     parsed = await parseMultipartUpload(req);
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
     res.status(400).json({
       error: { code: "INVALID_MULTIPART", message: "Request upload không hợp lệ" },
     });
@@ -48,66 +73,91 @@ photosRouter.post("/", async (req, res, next) => {
 
   try {
     if (parsed.tooManyFiles) {
-      throw badRequest("TOO_MANY_FILES", "Chỉ được upload tối đa 5 ảnh mỗi request");
+      throw badRequest(
+        "TOO_MANY_FILES",
+        `Chỉ được upload tối đa ${env.MAX_UPLOAD_FILES} ảnh mỗi request`,
+      );
     }
     if (parsed.files.length === 0) {
       throw badRequest("NO_FILES", "Vui lòng chọn ít nhất 1 ảnh");
     }
 
-    let alts: string[] = [];
-    if (typeof parsed.fields.alts === "string") {
-      try {
-        const value = JSON.parse(parsed.fields.alts.replace(/^\uFEFF/, ""));
-        if (Array.isArray(value)) {
-          alts = value.map((item) => String(item ?? "").trim());
-        }
-      } catch {
-        alts = [];
-      }
-    }
+    const alts = parseFieldList(
+      parsed.fields.alts ?? parsed.fields.alt,
+      parsed.fieldArrays.alts ?? parsed.fieldArrays.alt,
+    );
+    const titles = parseFieldList(
+      parsed.fields.titles ?? parsed.fields.title,
+      parsed.fieldArrays.titles ?? parsed.fieldArrays.title,
+    );
+    const sharedTitle =
+      typeof parsed.fields.title === "string" && !parsed.fields.title.trim().startsWith("[")
+        ? parsed.fields.title.trim()
+        : "";
 
-    const results: unknown[] = [];
+    const results: Array<{
+      index: number;
+      filename: string;
+      ok: boolean;
+      photo?: Awaited<ReturnType<typeof getPhotoDto>>;
+      error?: { code: string; message: string };
+    }> = new Array(parsed.files.length);
     let succeeded = 0;
+    let cursor = 0;
+    const workerCount = Math.min(env.IMAGE_CONCURRENCY, parsed.files.length);
 
-    for (let index = 0; index < parsed.files.length; index += 1) {
-      const file = parsed.files[index];
-      try {
-        if (file.truncated || file.bytes > env.MAX_UPLOAD_BYTES) {
-          // The byte limit is enforced per-part by busboy; do not create DB/file records.
-          throw badRequest("TOO_LARGE_BYTES", "File vượt quá giới hạn dung lượng cho phép");
+    const processNext = async () => {
+      while (true) {
+        const index = cursor;
+        cursor += 1;
+        if (index >= parsed.files.length) return;
+
+        const file = parsed.files[index];
+        try {
+          if (file.truncated || file.bytes > env.MAX_UPLOAD_BYTES) {
+            // The byte limit is enforced per-part by busboy; do not create DB/file records.
+            throw badRequest("TOO_LARGE_BYTES", "File vượt quá giới hạn dung lượng cho phép");
+          }
+
+          const baseName = path.parse(path.basename(file.filename)).name || "Ảnh";
+          const explicitTitle = titles[index] || sharedTitle;
+          const title = (explicitTitle || baseName).slice(0, 200);
+          const fallbackAlt = explicitTitle || `Ảnh ${path.basename(file.filename) || "không tên"}`;
+          const alt = (alts[index] || fallbackAlt).slice(0, 300);
+
+          const outcome = await ingestFile({
+            tempPath: file.tempPath,
+            originalName: file.filename,
+            title,
+            alt,
+            ownerId: req.user!.id,
+          });
+          const photo = await getPhotoDto(outcome.photoId, req.user!.id);
+          succeeded += 1;
+          results[index] = {
+            index,
+            filename: file.filename,
+            ok: true,
+            photo,
+          };
+        } catch (error) {
+          const apiError =
+            error instanceof ApiError
+              ? error
+              : new ApiError(500, "INTERNAL_ERROR", "Không xử lý được file ảnh");
+          results[index] = {
+            index,
+            filename: file.filename,
+            ok: false,
+            error: { code: apiError.code, message: apiError.message },
+          };
+        } finally {
+          await cleanupTempFiles([file]);
         }
-
-        const fallbackAlt = `Ảnh ${path.basename(file.filename) || "không tên"}`;
-        const alt = (alts[index] || fallbackAlt).slice(0, 300);
-        const outcome = await ingestFile({
-          tempPath: file.tempPath,
-          originalName: file.filename,
-          alt,
-          ownerId: req.user!.id,
-        });
-        const photo = await getPhotoDto(outcome.photoId, req.user!.id);
-        succeeded += 1;
-        results.push({
-          index,
-          filename: file.filename,
-          ok: true,
-          photo,
-        });
-      } catch (error) {
-        const apiError =
-          error instanceof ApiError
-            ? error
-            : new ApiError(500, "INTERNAL_ERROR", "Không xử lý được file ảnh");
-        results.push({
-          index,
-          filename: file.filename,
-          ok: false,
-          error: { code: apiError.code, message: apiError.message },
-        });
-      } finally {
-        await cleanupTempFiles([file]);
       }
-    }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => processNext()));
 
     const failed = results.length - succeeded;
     res.status(failed === 0 ? 201 : 207).json({

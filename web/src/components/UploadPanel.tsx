@@ -14,11 +14,12 @@ type Props = {
 
 type PendingFile = {
   file: File;
+  title: string;
   alt: string;
 };
 
 const MAX_FILES = 5;
-const VARIANT_WIDTHS = [480, 1024, 1600];
+const VARIANT_WIDTHS = [320, 960, 1600];
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -64,10 +65,10 @@ function PendingThumb({
         />
       ) : (
         <span className="pending-thumb-placeholder">
-          {failed ? "Không xem trước được" : "Đang tạo preview…"}
+          {failed ? "Preview unavailable" : "Generating preview…"}
         </span>
       )}
-      <span className="pending-preview-hint">Xem trước</span>
+      <span className="pending-preview-hint">Preview</span>
     </button>
   );
 }
@@ -135,9 +136,9 @@ function LocalPreview({
         className="local-preview-panel"
         role="dialog"
         aria-modal="true"
-        aria-label={`Xem trước ${file.name}`}
+        aria-label={`Preview ${file.name}`}
       >
-        <button className="modal-close" onClick={onClose} aria-label="Đóng">
+        <button className="modal-close" onClick={onClose} aria-label="Close">
           ×
         </button>
 
@@ -146,43 +147,43 @@ function LocalPreview({
             <img src={url} alt={alt || file.name} />
           ) : (
             <span className="local-preview-failed">
-              {failed ? "Không thể đọc file này như ảnh" : "Đang tạo preview…"}
+              {failed ? "Could not decode this file as an image" : "Generating preview…"}
             </span>
           )}
         </div>
 
         <aside className="local-preview-info">
-          <p className="eyebrow">Preview cục bộ · chưa tải lên</p>
+          <p className="eyebrow">Local preview · not uploaded yet</p>
           <h2>{file.name}</h2>
           <dl className="meta-list">
             <div>
-              <dt>Dung lượng</dt>
+              <dt>Size</dt>
               <dd>{formatBytes(file.size)}</dd>
             </div>
             <div>
-              <dt>Kích thước</dt>
+              <dt>Dimensions</dt>
               <dd>
                 {dimensions
                   ? `${dimensions.width} × ${dimensions.height}`
-                  : "Đang đọc…"}
+                  : "Reading…"}
               </dd>
             </div>
             <div>
-              <dt>Variant dự kiến</dt>
+              <dt>Expected variants</dt>
               <dd>{variants.length ? variants.map((w) => `${w}w`).join(" · ") : "—"}</dd>
             </div>
             <div>
               <dt>Alt text</dt>
-              <dd>{alt || "Sẽ dùng tên file"}</dd>
+              <dd>{alt || "Will use filename"}</dd>
             </div>
           </dl>
           <p className="local-preview-note">
-            Đây chỉ là preview trên trình duyệt. Khi bấm tải lên, server mới kiểm tra
-            nội dung thật bằng magic bytes + decode, chuẩn hóa ảnh và tạo variant.
+            This is a local browser preview only. When you upload, the server validates
+            the file via magic bytes and decoding, normalizes it, and generates variants.
           </p>
           <div className="local-preview-actions">
             <button className="btn btn-primary" onClick={onClose}>
-              Đóng preview
+              Close preview
             </button>
           </div>
         </aside>
@@ -207,10 +208,10 @@ export function UploadPanel({ onUploaded }: Props) {
     const next = [...pending];
     for (const file of incoming) {
       if (next.length >= MAX_FILES) break;
-      next.push({ file, alt: "" });
+      next.push({ file, title: "", alt: "" });
     }
     if (pending.length + incoming.length > MAX_FILES) {
-      setError("Mỗi lần chỉ upload tối đa 5 ảnh");
+      setError("You can upload up to 5 photos at a time.");
     }
     setPending(next);
   };
@@ -226,9 +227,9 @@ export function UploadPanel({ onUploaded }: Props) {
     if (event.dataTransfer.files) addFiles(event.dataTransfer.files);
   };
 
-  const updateAlt = (index: number, alt: string) => {
+  const updateField = (index: number, patch: Partial<Pick<PendingFile, "title" | "alt">>) => {
     setPending((current) =>
-      current.map((item, itemIndex) => (itemIndex === index ? { ...item, alt } : item)),
+      current.map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item)),
     );
   };
 
@@ -247,6 +248,7 @@ export function UploadPanel({ onUploaded }: Props) {
       const response = await api.uploadPhotos(
         pending.map((item) => item.file),
         pending.map((item) => item.alt),
+        pending.map((item) => item.title),
       );
       setResult(response);
       if (response.summary.succeeded > 0) {
@@ -259,7 +261,7 @@ export function UploadPanel({ onUploaded }: Props) {
       setError(
         caught instanceof ApiClientError
           ? caught.message
-          : "Upload thất bại, vui lòng thử lại",
+          : "Upload failed. Please try again.",
       );
     } finally {
       setUploading(false);
@@ -273,10 +275,10 @@ export function UploadPanel({ onUploaded }: Props) {
     <section className="upload-panel">
       <div className="upload-heading">
         <div>
-          <p className="eyebrow">Thêm vào album</p>
-          <h2>Tải ảnh lên</h2>
+          <p className="eyebrow">Add to your canvas</p>
+          <h2>Upload photos</h2>
         </div>
-        <span className="hint">JPEG · PNG · WebP · tối đa 5 ảnh</span>
+        <span className="hint">JPEG · PNG · WebP · max 5 files</span>
       </div>
 
       <div
@@ -294,11 +296,11 @@ export function UploadPanel({ onUploaded }: Props) {
           if (event.key === "Enter" || event.key === " ") inputRef.current?.click();
         }}
       >
-        <strong>Kéo ảnh vào đây</strong>
-        <span>hoặc bấm để chọn từ máy</span>
+        <strong>Drop photos here</strong>
+        <span>or click to browse from your device</span>
         <small>
-          Ảnh được xem trước ngay trên trình duyệt trước khi tải lên. Server kiểm tra
-          nội dung thật, chuẩn hóa và tạo tối đa 3 kích thước.
+          Preview images locally before uploading. Server validates real file contents,
+          normalizes orientation, and generates responsive variants.
         </small>
         <input
           ref={inputRef}
@@ -322,7 +324,7 @@ export function UploadPanel({ onUploaded }: Props) {
               <button
                 className="pending-remove icon-btn"
                 onClick={() => removeFile(index)}
-                aria-label={`Bỏ ${item.file.name}`}
+                aria-label={`Remove ${item.file.name}`}
                 type="button"
               >
                 ×
@@ -333,9 +335,15 @@ export function UploadPanel({ onUploaded }: Props) {
                   <span>{formatBytes(item.file.size)}</span>
                 </div>
                 <input
+                  value={item.title}
+                  onChange={(event) => updateField(index, { title: event.target.value })}
+                  placeholder="Title"
+                  maxLength={200}
+                />
+                <input
                   value={item.alt}
-                  onChange={(event) => updateAlt(index, event.target.value)}
-                  placeholder="Mô tả ảnh (alt text)"
+                  onChange={(event) => updateField(index, { alt: event.target.value })}
+                  placeholder="Alt text (description)"
                   maxLength={300}
                 />
               </div>
@@ -349,13 +357,13 @@ export function UploadPanel({ onUploaded }: Props) {
       {result ? (
         <div className="upload-results">
           <p className="result-summary">
-            {result.summary.succeeded} thành công · {result.summary.failed} lỗi
+            {result.summary.succeeded} succeeded · {result.summary.failed} failed
           </p>
           {result.results.map((item) => (
             <div className={`result-row ${item.ok ? "ok" : "fail"}`} key={item.index}>
               <span>{item.ok ? "✓" : "×"}</span>
               <span className="result-name">{item.filename}</span>
-              <span>{item.ok ? "Đã lưu và tạo variant" : item.error?.message}</span>
+              <span>{item.ok ? "Saved and processed" : item.error?.message}</span>
             </div>
           ))}
         </div>
@@ -364,15 +372,17 @@ export function UploadPanel({ onUploaded }: Props) {
       <div className="upload-actions">
         <span className="upload-hint">
           {pending.length > 0
-            ? `${pending.length} ảnh đã chọn · bấm ảnh để xem trước`
-            : "Chưa chọn ảnh nào"}
+            ? `${pending.length} ${pending.length === 1 ? "photo" : "photos"} selected · click a photo to preview`
+            : "No photos selected"}
         </span>
         <button
           className="btn btn-primary"
           onClick={submit}
           disabled={uploading || pending.length === 0}
         >
-          {uploading ? "Đang xử lý ảnh…" : `Tải ${pending.length || ""} ảnh lên`}
+          {uploading
+            ? "Processing photos…"
+            : `Upload ${pending.length || ""} ${pending.length === 1 ? "photo" : "photos"}`}
         </button>
       </div>
 

@@ -54,7 +54,9 @@ model Counter {
 
 model Photo {
   id             String      @id
+  seq            Int         @default(autoincrement()) @unique
   ownerId        String
+  title          String      @default("")
   alt            String
   originalName   String
   masterKey      String?
@@ -75,8 +77,8 @@ model Photo {
   versions PhotoVersion[]
   variants PhotoVariant[]
 
-  @@index([status, createdAt])
-  @@index([ownerId, createdAt])
+  @@index([status, createdAt, seq])
+  @@index([ownerId, createdAt, seq])
 }
 
 model PhotoVersion {

@@ -9,14 +9,18 @@ type Props = {
   onDelete: () => Promise<void>;
 };
 
-function fullUrl(photo: Photo): string {
-  const variants = [...photo.variants].sort((a, b) => b.width - a.width);
-  return variants.find((variant) => variant.kind === "large")?.url ?? variants[0]?.url ?? "";
-}
+const SIZES = "(max-width: 900px) 100vw, 70vw";
 
 export function PhotoViewer({ photo, onClose, onEdit, onRestore, onDelete }: Props) {
   const [working, setWorking] = useState<"restore" | "delete" | null>(null);
   const [error, setError] = useState("");
+
+  const variants = [...photo.variants].sort((a, b) => a.width - b.width);
+  const fallback =
+    variants.find((variant) => variant.kind === "medium") ??
+    variants[variants.length - 1] ??
+    variants[0];
+  const srcSet = variants.map((variant) => `${variant.url} ${variant.width}w`).join(", ");
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -32,7 +36,7 @@ export function PhotoViewer({ photo, onClose, onEdit, onRestore, onDelete }: Pro
   }, [onClose]);
 
   const handleRestore = async () => {
-    if (!window.confirm("Khôi phục ảnh về bản gốc đã chuẩn hóa? Một phiên bản mới sẽ được tạo.")) {
+    if (!window.confirm("Restore this photo to its normalized original? A new version will be created.")) {
       return;
     }
     setWorking("restore");
@@ -40,14 +44,14 @@ export function PhotoViewer({ photo, onClose, onEdit, onRestore, onDelete }: Pro
     try {
       await onRestore();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Không khôi phục được ảnh");
+      setError(caught instanceof Error ? caught.message : "Could not restore photo");
     } finally {
       setWorking(null);
     }
   };
 
   const handleDelete = async () => {
-    if (!window.confirm("Xóa ảnh này khỏi gallery và dọn toàn bộ file liên quan?")) {
+    if (!window.confirm("Delete this photo from the gallery and remove all related files?")) {
       return;
     }
     setWorking("delete");
@@ -56,7 +60,7 @@ export function PhotoViewer({ photo, onClose, onEdit, onRestore, onDelete }: Pro
       await onDelete();
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Không xóa được ảnh");
+      setError(caught instanceof Error ? caught.message : "Could not delete photo");
     } finally {
       setWorking(null);
     }
@@ -71,35 +75,48 @@ export function PhotoViewer({ photo, onClose, onEdit, onRestore, onDelete }: Pro
         aria-label={photo.alt}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <button className="modal-close" onClick={onClose} aria-label="Đóng">
+        <button className="modal-close" onClick={onClose} aria-label="Close">
           ×
         </button>
 
         <div className="viewer-image-wrap">
-          <img src={fullUrl(photo)} alt={photo.alt} />
+          <img
+            src={fallback?.url ?? ""}
+            srcSet={srcSet}
+            sizes={SIZES}
+            width={fallback?.width ?? photo.width}
+            height={fallback?.height ?? photo.height}
+            loading="eager"
+            decoding="async"
+            alt={photo.alt}
+          />
         </div>
 
         <aside className="viewer-info">
-          <p className="eyebrow">Ảnh chia sẻ</p>
-          <h2>{photo.alt}</h2>
+          <p className="eyebrow">Shared photo</p>
+          <h2>{photo.title || photo.alt}</h2>
           <dl className="meta-list">
             <div>
-              <dt>Người đăng</dt>
+              <dt>Description (alt)</dt>
+              <dd>{photo.alt}</dd>
+            </div>
+            <div>
+              <dt>Author</dt>
               <dd>{photo.owner.displayName}</dd>
             </div>
             <div>
-              <dt>Kích thước gốc</dt>
+              <dt>Dimensions</dt>
               <dd>
                 {photo.width} × {photo.height}
               </dd>
             </div>
             <div>
-              <dt>Phiên bản</dt>
+              <dt>Version</dt>
               <dd>v{photo.currentVersion}</dd>
             </div>
             <div>
-              <dt>Ngày đăng</dt>
-              <dd>{new Date(photo.createdAt).toLocaleString("vi-VN")}</dd>
+              <dt>Uploaded</dt>
+              <dd>{new Date(photo.createdAt).toLocaleString()}</dd>
             </div>
           </dl>
 
@@ -118,27 +135,26 @@ export function PhotoViewer({ photo, onClose, onEdit, onRestore, onDelete }: Pro
           {photo.canEdit ? (
             <div className="viewer-actions">
               <button className="btn btn-primary" onClick={onEdit}>
-                Chỉnh sửa ảnh
+                Edit photo
               </button>
               <button
                 className="btn btn-secondary"
                 onClick={handleRestore}
                 disabled={working !== null}
               >
-                {working === "restore" ? "Đang khôi phục…" : "Khôi phục bản gốc"}
+                {working === "restore" ? "Restoring…" : "Restore original"}
               </button>
               <button
                 className="btn btn-danger-ghost"
                 onClick={handleDelete}
                 disabled={working !== null}
               >
-                {working === "delete" ? "Đang xóa…" : "Xóa ảnh"}
+                {working === "delete" ? "Deleting…" : "Delete photo"}
               </button>
             </div>
           ) : (
             <p className="viewer-note">
-              Bạn đang xem ảnh của {photo.owner.displayName}. Chỉ chủ ảnh mới có thể
-              chỉnh sửa hoặc xóa.
+              You are viewing {photo.owner.displayName}'s photo. Only the owner can edit or delete it.
             </p>
           )}
         </aside>

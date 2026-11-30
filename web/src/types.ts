@@ -15,6 +15,7 @@ export type Variant = {
 
 export type Photo = {
   id: string;
+  title: string;
   alt: string;
   width: number;
   height: number;

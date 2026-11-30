@@ -37,7 +37,7 @@ export function PhotoCard({ photo, index, onOpen }: Props) {
         <span className="photo-view">Xem ảnh</span>
       </button>
       <div className="photo-caption">
-        <p>{photo.alt}</p>
+        <p>{photo.title || photo.alt}</p>
         <small>
           v{photo.currentVersion} · {photo.width} × {photo.height}
         </small>
