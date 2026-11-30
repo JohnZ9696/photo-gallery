@@ -96,18 +96,16 @@ export function InfiniteCanvas({
     }
   }, [viewportRect, bounds, photos.length, hasNextPage, isFetchingNextPage, onLoadMore]);
 
-  // Virtualize DOM: only mount tiles intersecting the overscanned viewport.
+  // Virtualize DOM: only mount tiles intersecting the overscanned viewport via spatial grid query.
   const visibleTiles = useMemo<CanvasTile[]>(() => {
+    const candidates = packerRef.current.queryVisible(
+      viewportRect.minX,
+      viewportRect.minY,
+      viewportRect.maxX,
+      viewportRect.maxY,
+    );
     const result: CanvasTile[] = [];
-    for (const item of placed) {
-      if (
-        item.x + item.width < viewportRect.minX ||
-        item.x > viewportRect.maxX ||
-        item.y + item.height < viewportRect.minY ||
-        item.y > viewportRect.maxY
-      ) {
-        continue;
-      }
+    for (const item of candidates) {
       const photo = photoById.get(item.id);
       if (!photo) continue;
       result.push({

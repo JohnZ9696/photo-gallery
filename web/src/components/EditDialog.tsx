@@ -238,7 +238,11 @@ export function EditDialog({ photo, onClose, onSaved }: Props) {
             <p className="mini-label">Preview</p>
             <div className="preview-frame">
               <canvas ref={canvasRef} />
-              {!image ? <span className="preview-loading">Loading image…</span> : null}
+              {!image ? (
+                <div className="preview-loading" role="status" aria-label="Loading image">
+                  <div className="canvas-spinner" aria-hidden="true" />
+                </div>
+              ) : null}
             </div>
             <div className="preview-meta">
               <span>Rotate {rotate}°</span>

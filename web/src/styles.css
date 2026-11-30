@@ -1229,8 +1229,11 @@ input:focus {
 
 .preview-loading {
   position: absolute;
-  color: var(--muted);
-  font-size: 0.8rem;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 253, 248, 0.55);
+  backdrop-filter: blur(2px);
 }
 
 .preview-meta {
